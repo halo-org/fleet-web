@@ -1,5 +1,6 @@
 import { request } from './api.js';
 import { icon } from './render.js';
+import { attemptText, offersPaste, signInChoices, startAuthorization } from './sign-in.js';
 
 const button = document.createElement('button');
 button.type = 'button';
@@ -106,6 +107,7 @@ function render(connection) {
           `/connections/${encodeURIComponent(connection.id)}/credential`,
           { method: 'DELETE' },
         );
+        attempts.delete(connection.id);
         await refresh();
         if (!data.revocation_confirmed)
           showError(
@@ -120,60 +122,65 @@ function render(connection) {
     };
     actions.append(signOut);
     card.append(actions);
-  } else {
-    for (const method of connection.methods) {
-      if (method.kind === 'oauth') {
-        const signIn = element('button', 'primary-button', method.title);
-        signIn.disabled = attempts.has(connection.id);
-        signIn.onclick = () => authorize(connection, method, signIn);
-        card.append(signIn);
-      } else if (method.kind === 'api_key') {
-        const form = element('form', 'connection-key');
-        const key = element('input', '');
-        key.type = 'password';
-        key.placeholder = 'API key';
-        key.autocomplete = 'off';
-        key.required = true;
-        key.setAttribute('aria-label', `${connection.title} API key`);
-        const save = element('button', 'primary-button', method.title);
-        save.type = 'submit';
-        form.append(key, save);
-        form.onsubmit = async (event) => {
-          event.preventDefault();
-          save.disabled = true;
-          showError(null);
-          try {
-            await request(`/connections/${encodeURIComponent(connection.id)}/credential`, {
-              method: 'PUT',
-              body: { method: method.name, key: key.value },
-            });
-            key.value = '';
-            await refresh();
-          } catch (error) {
-            save.disabled = false;
-            showError(error);
-          }
-        };
-        card.append(form);
-      }
-    }
   }
   const attempt = attempts.get(connection.id);
-  if (attempt) {
-    card.append(element('p', '', 'Complete sign-in in the browser.'));
+  const { note, methods } = signInChoices(connection);
+  if (note) card.append(element('p', '', note));
+  for (const method of methods) {
+    if (method.kind === 'oauth') {
+      const starting = attempt?.method === method.name && !attempt.url;
+      const signIn = element('button', 'primary-button', starting ? 'Connecting…' : method.title);
+      signIn.disabled = Boolean(attempt);
+      signIn.onclick = () => authorize(connection, method, signIn);
+      card.append(signIn);
+    } else if (method.kind === 'api_key') {
+      const form = element('form', 'connection-key');
+      const key = element('input', '');
+      key.type = 'password';
+      key.placeholder = 'API key';
+      key.autocomplete = 'off';
+      key.required = true;
+      key.setAttribute('aria-label', `${connection.title} API key`);
+      const save = element('button', 'primary-button', method.title);
+      save.type = 'submit';
+      form.append(key, save);
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        save.disabled = true;
+        showError(null);
+        try {
+          await request(`/connections/${encodeURIComponent(connection.id)}/credential`, {
+            method: 'PUT',
+            body: { method: method.name, key: key.value },
+          });
+          key.value = '';
+          await refresh();
+        } catch (error) {
+          save.disabled = false;
+          showError(error);
+        }
+      };
+      card.append(form);
+    }
+  }
+  if (attempt?.url) {
+    card.append(element('p', '', attemptText(attempt)));
     const link = element('a', 'text-button', 'Open sign-in page');
+    link.id = `sign-in-${attempt.id}`;
     link.href = attempt.url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     card.append(link);
-    card.append(
-      element(
-        'p',
-        '',
-        'If the sign-in page can’t reach Fleet, paste the address it finished on here.',
-      ),
-    );
-    card.append(paste(connection, attempt));
+    if (offersPaste(attempt)) {
+      card.append(
+        element(
+          'p',
+          '',
+          'If the sign-in page can’t reach Fleet, paste the address it finished on here.',
+        ),
+      );
+      card.append(paste(connection, attempt));
+    }
   }
   return card;
 }
@@ -208,46 +215,26 @@ function paste(connection, attempt) {
   return form;
 }
 
-function redirectUri(method) {
-  if (!method.redirect_uri || location.protocol !== 'http:' || location.hostname !== '127.0.0.1')
-    return undefined;
-  const declared = new URL(method.redirect_uri);
-  if (declared.protocol !== 'http:' || declared.hostname !== '127.0.0.1') return undefined;
-  if (declared.port !== '0' && (declared.port || '80') !== (location.port || '80'))
-    return undefined;
-  return location.origin + declared.pathname;
-}
-
 async function authorize(connection, method, signIn) {
-  const popup = window.open('about:blank', '_blank');
-  let opened = false;
-  let attempt;
-  if (popup) popup.opener = null;
+  const attempt = { method: method.name };
+  attempts.set(connection.id, attempt);
   signIn.disabled = true;
+  if (method.resource) signIn.textContent = 'Connecting…';
   showError(null);
   try {
-    ({ data: attempt } = await request(
-      `/connections/${encodeURIComponent(connection.id)}/authorizations`,
-      {
-        method: 'POST',
-        body: { method: method.name, redirect_uri: redirectUri(method) },
-      },
-    ));
-    localStorage.setItem(`fleet-oauth:${attempt.id}`, connection.id);
-    attempts.set(connection.id, attempt);
-    if (popup) {
-      popup.location.href = attempt.url;
-      opened = true;
-    }
+    if (method.resource) await refresh();
+    Object.assign(attempt, await startAuthorization(connection, method));
     await refresh();
+    if (method.resource && !dialog.contains(document.activeElement))
+      document.getElementById(`sign-in-${attempt.id}`)?.focus();
     await poll(connection, attempt);
   } catch (error) {
-    if (popup && !opened) popup.close();
-    showError(error);
+    if (attempts.get(connection.id) === attempt) showError(error);
   } finally {
-    if (attempt) localStorage.removeItem(`fleet-oauth:${attempt.id}`);
-    attempts.delete(connection.id);
+    if (attempt.id) localStorage.removeItem(`fleet-oauth:${attempt.id}`);
+    if (attempts.get(connection.id) === attempt) attempts.delete(connection.id);
     signIn.disabled = false;
+    signIn.textContent = method.title;
     await refresh().catch(showError);
   }
 }
@@ -256,6 +243,7 @@ async function poll(connection, attempt) {
   const deadline = Date.now() + 11 * 60_000;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (attempts.get(connection.id) !== attempt) return;
     const { data } = await request(
       `/connections/${encodeURIComponent(connection.id)}/authorizations/${attempt.id}`,
       {
