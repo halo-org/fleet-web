@@ -29,6 +29,10 @@ PORT=3001 FLEET_API_URL=http://127.0.0.1:1338 npm start
 
 When the UI is open at `http://127.0.0.1` and the provider accepts its port, the sign-in page redirects to this UI, which passes the result to Fleet and tries to close the window. This also works when Fleet runs on another machine and you reach the UI through an SSH tunnel, for example `ssh -L 3000:127.0.0.1:3000 server`. Otherwise Fleet listens at the provider's registered address itself, which only a browser on the Fleet machine can reach. In either case, if the sign-in page ends on an address that doesn't load, paste that address into the Providers dialog. Opening the UI as `localhost` instead of `127.0.0.1` uses Fleet's own listener or the paste form.
 
+Some services name a protected resource, and Fleet discovers their sign-in server when a sign-in starts. The dialog then names the server and the service, and **Open sign-in page** continues there. A service that publishes no sign-in shows “No sign-in offered.” These sign-ins can return to Fleet itself instead of a loopback address, and the paste form is offered only for sign-ins that return to a loopback address. Fleet Web proxies `/api/*` to Fleet, so set Fleet's `public_url` to this UI's public address plus `/api`, for example `https://fleet.example.com/api`.
+
+When a service asks for more access than its sign-in granted, the connection says so and offers to sign in again, with **Grant access** when it has one sign-in method. The current sign-in stays in place, so there is no need to sign out first.
+
 ## Included
 
 - Pinned, chats, working, snoozed, and settled sections. Settled agents load on demand.
@@ -118,6 +122,7 @@ The server versions the shell from its file contents, including the Markdown lib
 - `public/role-view.js`: the role list, role pages and role editor form.
 - `public/role-editor.js`: role editing state and conversion between the form and role definitions.
 - `public/connections.js`: provider connections, API keys, and OAuth sign-in.
+- `public/sign-in.js`: which sign-in a connection offers and starting an OAuth attempt.
 - `public/callback.js`: forwards OAuth redirects to Fleet. The server serves `callback.html` for any page address with `state` and `code` or `error` parameters.
 - `public/pwa.js`: installation and service worker registration.
 - `public/notifications.js`: the notification switch, push subscription, and device registration.
@@ -161,7 +166,7 @@ npm test
 
 `nix flake check` runs both and builds the package and container image.
 
-Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, stall reasons and resumes, agent deletion and its retries, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
+Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, stall reasons and resumes, agent deletion and its retries, sign-in choices and OAuth attempts, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
 
 ## Package
 

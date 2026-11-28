@@ -42,7 +42,7 @@
 .dialog-content .connection-empty {
   padding: 12px 0;
 }
-.connection-card .connection-account {
+.connection-card p {
   overflow-wrap: anywhere;
 }
 .connection-actions {
