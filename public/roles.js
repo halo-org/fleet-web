@@ -239,7 +239,7 @@ function choices(schema) {
   return null;
 }
 
-function parameterField(name, definition, initial) {
+export function parameterField(name, definition, initial, prefix = 'parameter') {
   const schema = definition.schema || {};
   const title = definition.title || schema.title || name;
   const description = definition.description || schema.description;
@@ -361,7 +361,7 @@ function parameterField(name, definition, initial) {
     };
   }
 
-  control.id = `parameter-${name}`;
+  control.id = `${prefix}-${name}`;
   label.htmlFor = control.id;
   const hint = node('span', 'parameter-hint');
   const update = () => {
@@ -394,7 +394,7 @@ function parameterField(name, definition, initial) {
   element.append(control);
   if (description) {
     const help = node('p', 'parameter-description', description);
-    help.id = `parameter-description-${name}`;
+    help.id = `${prefix}-description-${name}`;
     control.setAttribute('aria-describedby', help.id);
     element.append(help);
   }

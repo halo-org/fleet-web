@@ -89,3 +89,88 @@
   font-weight: 580;
   letter-spacing: -0.3px;
 }
+.dialog-heading h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dialog-content .provider-card > .error-text {
+  margin: 10px 0 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.provider-card > .connection-actions {
+  margin: 0 0 0 -9px;
+}
+.provider-card > .error-text + .connection-actions {
+  margin-top: 6px;
+}
+.provider-list > .connection-actions {
+  margin: 12px 0 0 -9px;
+}
+.plugin-section {
+  margin-top: 20px;
+}
+.plugin-section > summary {
+  min-height: 40px;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+}
+.plugin-section > .connection-actions {
+  margin: 4px 0 0 -9px;
+}
+.provider-form,
+.provider-fields,
+.provider-config,
+.provider-review {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.provider-review {
+  gap: 8px;
+}
+.provider-fields + .provider-review {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.dialog-content .provider-form p {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.dialog-content .provider-form .parameter-description {
+  margin-top: 5px;
+}
+.dialog-content .parameter-field > input:not([type='checkbox']),
+.dialog-content .parameter-field > textarea {
+  margin: 0;
+}
+.dialog-content .provider-form .field-label {
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 550;
+}
+.provider-form .title-actions {
+  margin-top: 6px;
+}
+.access-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.access-list .help-connection {
+  margin: 0 0 0 -18px;
+  list-style: none;
+}
+.dialog-content .parameter-option input {
+  width: auto;
+  margin: 0;
+}
+.provider-review > .provider-heading {
+  margin-top: 8px;
+}

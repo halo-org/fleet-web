@@ -1,0 +1,471 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  accessChanges,
+  accessLines,
+  applyChoices,
+  bindings,
+  changesGrant,
+  configBody,
+  deleteProvider,
+  grant,
+  installPlugin,
+  listPlugins,
+  missingMounts,
+  parseCapabilities,
+  pluginInUse,
+  previewPlugin,
+  previewProvider,
+  readable,
+  removePlugin,
+  replacements,
+  sameGrant,
+  saveProvider,
+  upgradePlugin,
+  validName,
+} from '../public/providers.js';
+
+const texts = (capabilities) => accessLines(capabilities).map((line) => line.text);
+
+function server(context, respond = () => Response.json({})) {
+  const requests = [];
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({
+      url,
+      method: options.method,
+      headers: options.headers,
+      body: options.body === undefined ? undefined : JSON.parse(options.body),
+    });
+    return respond(url, options);
+  });
+  return requests;
+}
+
+test('describes each capability in plain words', () => {
+  assert.deepEqual(
+    texts({
+      blobs: true,
+      http: ['https://api.openai.com', 'https://*.example.com'],
+      filesystem: [
+        { guest_path: '/state', read_only: false },
+        { host_path: './files', guest_path: '/files', read_only: true },
+      ],
+      process: false,
+      workers: true,
+      credentials: true,
+      workspaces: ['sandbox', 'agents'],
+      roles: 'read',
+      agents: true,
+      tool_calls: true,
+      registry: 'read',
+    }),
+    [
+      'Read and create attachments',
+      'Send requests to https://api.openai.com',
+      'Send requests to https://*.example.com',
+      'Mount a directory at /state',
+      'Mount ./files read-only at /files',
+      'Keep private workers between calls',
+      'Read saved sign-ins for this provider',
+      'Use workspaces from sandbox',
+      'Use workspaces from agents',
+      'Read roles',
+      'Create agents, message them and read their history',
+      'Read and cancel the agent’s other tool calls',
+      'View plugins and providers',
+    ],
+  );
+  assert.deepEqual(
+    texts({ workspaces: true, roles: false, http: [], blobs: false, registry: false }),
+    ['Use workspaces'],
+  );
+});
+
+test('marks running any program, writing roles and managing plugins as high risk', () => {
+  assert.deepEqual(accessLines({ process: true, roles: true, registry: true }), [
+    { text: 'Run any program on the server', risk: true },
+    { text: 'Read and write roles', risk: true },
+    { text: 'Manage plugins and providers, with full control of Fleet', risk: true },
+  ]);
+});
+
+test('spells out each allowed command', () => {
+  assert.deepEqual(
+    texts({
+      process: [
+        { program: 'npx', args: ['-y', '@example/server'] },
+        {
+          program: 'node',
+          args: ['server.js', 'two words'],
+          cwd: '/srv/example',
+          env: ['EXAMPLE_API_KEY', 'DEBUG'],
+          inherit_env: true,
+        },
+      ],
+    }),
+    [
+      'Run: npx -y @example/server',
+      'Run: node server.js "two words" (in /srv/example, setting EXAMPLE_API_KEY, DEBUG, with Fleet’s environment)',
+    ],
+  );
+  assert.deepEqual(texts({ process: [] }), []);
+  assert.notEqual(
+    texts({ process: [{ program: 'show', args: ['in', 'data'] }] })[0],
+    texts({ process: [{ program: 'show', cwd: 'data' }] })[0],
+  );
+  assert.deepEqual(texts({ process: [{ program: 'show', args: null }] }), [
+    'process: {"program":"show","args":null}',
+  ]);
+});
+
+test('shows unknown capabilities by name', () => {
+  assert.deepEqual(texts({ gpu: true, quota: { hours: 2 }, roles: 'admin', off: false }), [
+    'gpu: true',
+    'quota: {"hours":2}',
+    'roles: "admin"',
+  ]);
+});
+
+test('lists added and removed access', () => {
+  const { added, removed } = accessChanges(
+    { blobs: true, http: ['https://a.example.com'], process: false },
+    { blobs: true, http: ['https://b.example.com'], process: true },
+  );
+  assert.deepEqual(
+    added.map((line) => line.text),
+    ['Send requests to https://b.example.com', 'Run any program on the server'],
+  );
+  assert.deepEqual(
+    removed.map((line) => line.text),
+    ['Send requests to https://a.example.com'],
+  );
+  assert.deepEqual(accessChanges({ blobs: true }, { blobs: true, http: [] }), {
+    added: [],
+    removed: [],
+  });
+  assert.deepEqual(accessChanges({ registry: 'read' }, { registry: true }), {
+    added: [{ text: 'Manage plugins and providers, with full control of Fleet', risk: true }],
+    removed: [{ text: 'View plugins and providers' }],
+  });
+  assert.deepEqual(accessChanges({ registry: true }, { registry: false }), {
+    added: [],
+    removed: [{ text: 'Manage plugins and providers, with full control of Fleet', risk: true }],
+  });
+});
+
+const requirements = {
+  blobs: true,
+  http: ['https://api.example.com'],
+  filesystem: [
+    { guest_path: '/state', read_only: false },
+    { guest_path: '/cache', read_only: true },
+  ],
+  process: false,
+  workers: false,
+  credentials: true,
+  workspaces: true,
+  roles: false,
+  agents: false,
+  tool_calls: false,
+};
+
+test('fills in requirements with chosen directories and workspace providers', () => {
+  assert.deepEqual(
+    grant(requirements, { mounts: { '/state': '/srv/state' }, workspaces: ['sandbox'] }),
+    {
+      blobs: true,
+      http: ['https://api.example.com'],
+      filesystem: [
+        { host_path: '/srv/state', guest_path: '/state', read_only: false },
+        { guest_path: '/cache', read_only: true },
+      ],
+      credentials: true,
+      workspaces: ['sandbox'],
+    },
+  );
+  assert.deepEqual(grant({ ...requirements, workspaces: false }, { workspaces: ['sandbox'] }), {
+    blobs: true,
+    http: ['https://api.example.com'],
+    filesystem: [
+      { guest_path: '/state', read_only: false },
+      { guest_path: '/cache', read_only: true },
+    ],
+    credentials: true,
+  });
+  assert.deepEqual(grant(), {});
+});
+
+test('applies changed choices to edited capabilities', () => {
+  const edited = { http: ['https://other.example.com'], filesystem: [{ guest_path: '/state' }] };
+  assert.deepEqual(applyChoices(edited, { mounts: { '/state': 'data' }, workspaces: ['a'] }), {
+    http: ['https://other.example.com'],
+    filesystem: [{ host_path: 'data', guest_path: '/state' }],
+    workspaces: ['a'],
+  });
+  assert.deepEqual(
+    applyChoices(
+      { filesystem: [{ host_path: 'data', guest_path: '/state' }] },
+      {
+        mounts: { '/state': '' },
+      },
+    ),
+    { filesystem: [{ guest_path: '/state' }] },
+  );
+});
+
+test('an upgrade keeps the directories and workspace providers a provider was given', () => {
+  const current = {
+    filesystem: [{ host_path: '/srv/state', guest_path: '/state', read_only: true }],
+    workspaces: ['sandbox', 'agents'],
+    http: ['https://old.example.com'],
+  };
+  assert.deepEqual(bindings(current), {
+    mounts: { '/state': '/srv/state' },
+    workspaces: ['sandbox', 'agents'],
+  });
+  assert.deepEqual(grant(requirements, bindings(current)), {
+    blobs: true,
+    http: ['https://api.example.com'],
+    filesystem: [
+      { host_path: '/srv/state', guest_path: '/state', read_only: false },
+      { guest_path: '/cache', read_only: true },
+    ],
+    credentials: true,
+    workspaces: ['sandbox', 'agents'],
+  });
+});
+
+test('leaves untouched and emptied secrets out of the config', () => {
+  const schema = {
+    type: 'object',
+    properties: { api_key: { type: 'integer', writeOnly: true }, base_url: { type: 'string' } },
+  };
+  const field = (name, value, empty = value === '') => ({
+    name,
+    empty,
+    read() {
+      if (name === 'api_key' && value === '') throw new Error('Enter a number.');
+      return value;
+    },
+  });
+  assert.deepEqual(configBody(schema, [field('api_key', undefined), field('base_url', '')]), {
+    base_url: '',
+  });
+  assert.deepEqual(configBody(schema, [field('api_key', ''), field('base_url', 'https://a')]), {
+    base_url: 'https://a',
+  });
+  assert.deepEqual(configBody(schema, [field('api_key', 42), field('constructor', 1)]), {
+    api_key: 42,
+    constructor: 1,
+  });
+});
+
+test('offers to update a provider whose access an upgrade changes, even if its config is hidden', () => {
+  const stored = {
+    name: 'work',
+    version: '5',
+    plugin: 'custom',
+    capabilities: { blobs: true, workspaces: ['a'] },
+  };
+  const proposed = { blobs: true, http: ['https://api.example.com'], workspaces: true };
+  assert.equal(changesGrant({ name: 'work', proposed }, stored), true);
+  assert.equal(
+    changesGrant({ name: 'work', proposed }, { ...stored, config: { api_key: 'secret' } }),
+    true,
+  );
+  assert.equal(
+    changesGrant({ name: 'work', proposed: { blobs: true, workspaces: true } }, stored),
+    false,
+  );
+  assert.equal(
+    changesGrant({ name: 'work', proposed: { workspaces: true } }, { ...stored, capabilities: {} }),
+    true,
+  );
+  assert.equal(changesGrant({ name: 'work', error: 'Bad config', proposed }, stored), false);
+  assert.equal(changesGrant({ name: 'work' }, stored), false);
+  assert.equal(changesGrant({ name: 'work', proposed }, undefined), false);
+});
+
+test('a provider Fleet cannot read uses no plugin and is left out of upgrades', () => {
+  const unreadable = { name: 'old', version: '3', status: 'failed', error: 'Not valid' };
+  const failed = { name: 'user', version: '4', plugin: 'custom', status: 'failed', error: 'Bad' };
+  assert.equal(readable(unreadable), false);
+  assert.equal(readable(failed), true);
+  assert.equal(pluginInUse('custom', [unreadable]), false);
+  assert.equal(pluginInUse('custom', [unreadable, failed]), true);
+  assert.equal(changesGrant({ name: 'old', proposed: { blobs: true } }, unreadable), false);
+});
+
+test('an upgrade replaces only the chosen providers, with their listed version and no config', () => {
+  const providers = [
+    { name: 'work', version: '5', config: { api_key: 'secret' }, capabilities: {} },
+    { name: 'home', version: '2', capabilities: {} },
+    { name: 'other', version: '9', config: {}, capabilities: {} },
+  ];
+  const chosen = new Map([
+    ['work', { blobs: true }],
+    ['home', { http: ['https://api.example.com'] }],
+  ]);
+  assert.deepEqual(replacements(providers, chosen), {
+    work: { version: '5', capabilities: { blobs: true } },
+    home: { version: '2', capabilities: { http: ['https://api.example.com'] } },
+  });
+  assert.deepEqual(replacements(providers, new Map()), {});
+});
+
+test('compares grants by what they allow', () => {
+  assert.equal(
+    sameGrant(
+      { blobs: true, http: [], process: false, workspaces: ['a'] },
+      { workspaces: ['a'], blobs: true },
+    ),
+    true,
+  );
+  assert.equal(
+    sameGrant(
+      { process: [{ program: 'show', args: ['in', 'data'] }] },
+      { process: [{ program: 'show', cwd: 'data' }] },
+    ),
+    false,
+  );
+});
+
+test('finds mounts without a server directory', () => {
+  assert.deepEqual(
+    missingMounts({
+      filesystem: [
+        { host_path: 'data', guest_path: '/data' },
+        { guest_path: '/state', read_only: false },
+        { host_path: '', guest_path: '/cache' },
+      ],
+    }),
+    ['/state', '/cache'],
+  );
+  assert.deepEqual(missingMounts({}), []);
+});
+
+test('checks names and capabilities JSON', () => {
+  assert.equal(validName('work_2-a'), true);
+  assert.equal(validName('work space'), false);
+  assert.equal(validName('café'), false);
+  assert.deepEqual(parseCapabilities(''), {});
+  assert.throws(() => parseCapabilities('[]'), /must be a JSON object/);
+  assert.throws(() => parseCapabilities('{'), /not valid JSON/);
+});
+
+test('creates, replaces and deletes providers with preconditions', async (context) => {
+  const requests = server(context, () => new Response(null, { status: 204 }));
+  const provider = { plugin: 'models', config: { base_url: 'https://a' }, capabilities: {} };
+
+  await saveProvider('work', provider);
+  await saveProvider('work', provider, '7');
+  await deleteProvider('work', '8');
+
+  assert.deepEqual(
+    requests.map(({ url, method, headers, body }) => ({ url, method, headers, body })),
+    [
+      {
+        url: '/api/providers/work',
+        method: 'PUT',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          'if-none-match': '*',
+        },
+        body: provider,
+      },
+      {
+        url: '/api/providers/work',
+        method: 'PUT',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          'if-match': '"7"',
+        },
+        body: provider,
+      },
+      {
+        url: '/api/providers/work',
+        method: 'DELETE',
+        headers: { accept: 'application/json', 'if-match': '"8"' },
+        body: undefined,
+      },
+    ],
+  );
+});
+
+test('installs, upgrades and removes plugins with preconditions', async (context) => {
+  const requests = server(context, () => new Response(null, { status: 204 }));
+  const url = 'oci://ghcr.io/owner/custom@sha256:abc';
+  const replacement = { version: '5', capabilities: { blobs: true } };
+
+  await installPlugin('custom', { url, sha256: 'one', updates: new Map() });
+  await upgradePlugin('custom', { url, sha256: 'two', providers: {} }, '3');
+  await upgradePlugin('custom', { url, sha256: 'two', providers: { work: replacement } }, '3');
+  await removePlugin('custom', '4');
+
+  assert.deepEqual(
+    requests.map(({ method, headers, body }) => [
+      method,
+      headers['if-match'] ?? headers['if-none-match'],
+      body,
+    ]),
+    [
+      ['PUT', '*', { url, sha256: 'one' }],
+      ['PUT', '"3"', { url, sha256: 'two' }],
+      ['PUT', '"3"', { url, sha256: 'two', providers: { work: replacement } }],
+      ['DELETE', '"4"', undefined],
+    ],
+  );
+  assert.ok(requests.every((request) => request.url === '/api/plugins/custom'));
+});
+
+test('an upgrade fails with Fleet’s message when a provider changed', async (context) => {
+  server(context, () =>
+    Response.json(
+      { error: { code: 'precondition_failed', message: 'Provider work changed' } },
+      { status: 412 },
+    ),
+  );
+  await assert.rejects(
+    upgradePlugin(
+      'custom',
+      { url: 'https://example.com/a.wasm', sha256: 'two', providers: { work: { version: '4' } } },
+      '3',
+    ),
+    { status: 412, message: 'Provider work changed' },
+  );
+});
+
+test('previews send their bodies and return the result', async (context) => {
+  const requests = server(context, (url) =>
+    Response.json(url.endsWith('/plugin-previews') ? { sha256: 'abc', imports: [] } : {}),
+  );
+
+  assert.deepEqual(await previewProvider({ plugin: 'models', config: {}, name: 'work' }), {});
+  assert.deepEqual(await previewPlugin({ url: 'https://example.com/a.wasm' }), {
+    sha256: 'abc',
+    imports: [],
+  });
+  assert.deepEqual(
+    requests.map(({ url, method, body }) => [url, method, body]),
+    [
+      ['/api/provider-previews', 'POST', { plugin: 'models', config: {}, name: 'work' }],
+      ['/api/plugin-previews', 'POST', { url: 'https://example.com/a.wasm' }],
+    ],
+  );
+});
+
+test('hides management when Fleet has no plugins endpoint', async (context) => {
+  server(context, () =>
+    Response.json({ error: { code: 'not_found', message: 'Not found' } }, { status: 404 }),
+  );
+  assert.equal(await listPlugins(), null);
+});
+
+test('reports other failures to list plugins', async (context) => {
+  server(context, () =>
+    Response.json({ error: { code: 'internal', message: 'Store unavailable' } }, { status: 500 }),
+  );
+  await assert.rejects(listPlugins(), /Store unavailable/);
+});

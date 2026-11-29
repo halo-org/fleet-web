@@ -1,6 +1,8 @@
 import { request } from './api.js';
-import { icon } from './render.js';
+import { icon, renderConfirmation } from './render.js';
 import { attemptText, offersPaste, signInChoices, startAuthorization } from './sign-in.js';
+import { deleteProvider, listPlugins, pluginInUse, readable, removePlugin } from './providers.js';
+import { renderPluginForm, renderProviderForm } from './provider-forms.js';
 
 const button = document.createElement('button');
 button.type = 'button';
@@ -16,7 +18,22 @@ dialog.innerHTML = `
       <h2 id="connections-title">Providers</h2>
       <button class="icon-button" aria-label="Close providers"></button>
     </div>
-    <div class="connection-cards"></div>
+    <div class="provider-list">
+      <div class="connection-cards"></div>
+      <div class="connection-actions" hidden>
+        <button type="button" class="text-button" data-key="add-provider">Add provider</button>
+      </div>
+      <details class="plugin-section" hidden>
+        <summary class="section-heading">
+          <span class="heading-label"><span class="section-chevron"></span>Plugins</span>
+        </summary>
+        <div class="plugin-cards"></div>
+        <div class="connection-actions">
+          <button type="button" class="text-button" data-key="add-plugin">Add plugin</button>
+        </div>
+      </details>
+    </div>
+    <div class="provider-panel" hidden></div>
     <p class="error-text" role="alert" hidden></p>
   </div>`;
 document.body.append(dialog);
@@ -28,7 +45,24 @@ dialog.addEventListener('click', (event) => {
 
 const cards = dialog.querySelector('.connection-cards');
 const errorText = dialog.querySelector('[role="alert"]');
+const title = dialog.querySelector('#connections-title');
+const list = dialog.querySelector('.provider-list');
+const panel = dialog.querySelector('.provider-panel');
+const addProvider = dialog.querySelector('[data-key="add-provider"]');
+const plugins = dialog.querySelector('.plugin-section');
+const pluginCards = dialog.querySelector('.plugin-cards');
 const attempts = new Map();
+let state = { providers: [], plugins: null };
+let refreshes = 0;
+title.tabIndex = -1;
+plugins.querySelector('.section-chevron').append(icon('chevron'));
+addProvider.onclick = () => openProvider();
+dialog.querySelector('[data-key="add-plugin"]').onclick = () => openPlugin();
+dialog.addEventListener('cancel', (event) => {
+  if (panel.hidden) return;
+  event.preventDefault();
+  showList(panel.dataset.opener);
+});
 
 function element(tag, className, text) {
   const item = document.createElement(tag);
@@ -43,6 +77,7 @@ function showError(error) {
 }
 
 button.onclick = async () => {
+  showList();
   if (!cards.childElementCount) cards.append(element('p', 'connection-empty', 'Loading…'));
   dialog.showModal();
   showError(null);
@@ -55,23 +90,252 @@ button.onclick = async () => {
 };
 
 async function refresh() {
-  const [{ data: providers }, { data: connections }] = await Promise.all([
+  const current = ++refreshes;
+  const [{ data: providers }, { data: connections }, pluginList] = await Promise.all([
     request('/providers'),
     request('/connections'),
+    listPlugins().catch((error) => error),
   ]);
+  if (current !== refreshes) return;
+  const failed = pluginList instanceof Error;
+  state = { providers, plugins: failed ? null : pluginList };
+  const managed = !!state.plugins;
   cards.replaceChildren(
     ...providers.map((provider) => {
       const card = element('section', 'provider-card');
       const heading = element('h3', 'provider-heading', provider.name);
-      heading.append(element('span', 'provider-plugin', provider.plugin));
+      if (readable(provider)) heading.append(element('span', 'provider-plugin', provider.plugin));
       card.append(heading);
+      if (provider.status === 'failed') card.append(failure(provider));
       const items = connections.filter((connection) => connection.provider === provider.name);
       card.append(...items.map(render));
-      if (!items.length) card.append(element('p', 'connection-empty', 'No sign-in required.'));
+      if (!items.length && provider.status !== 'failed')
+        card.append(element('p', 'connection-empty', 'No sign-in required.'));
+      if (managed) card.append(providerActions(provider));
       return card;
     }),
   );
   if (!providers.length) cards.append(element('p', 'connection-empty', 'No providers configured.'));
+  addProvider.parentElement.hidden = !managed;
+  plugins.hidden = !managed;
+  if (managed) pluginCards.replaceChildren(...pluginList.map((plugin) => renderPlugin(plugin)));
+  if (failed) showError(new Error(`Could not load plugins. ${pluginList.message}`));
+}
+
+function failure({ error }) {
+  return element('p', 'error-text', error ? `Failed to load: ${error}` : 'Failed to load.');
+}
+
+function actionButton(label, key, onclick) {
+  const action = element('button', 'text-button', label);
+  action.type = 'button';
+  action.dataset.key = key;
+  action.onclick = onclick;
+  return action;
+}
+
+function providerActions(provider) {
+  const actions = element('div', 'connection-actions');
+  if (readable(provider))
+    actions.append(actionButton('Edit', `edit:${provider.name}`, () => openProvider(provider)));
+  actions.append(actionButton('Delete', `delete:${provider.name}`, () => confirmDelete(provider)));
+  return actions;
+}
+
+function renderPlugin(plugin) {
+  const card = element('section', 'connection-card');
+  const heading = element('div', 'connection-heading');
+  const installed = plugin.source === 'installed';
+  heading.append(
+    element('h4', '', plugin.name),
+    element(
+      'p',
+      'connection-account',
+      [installed ? 'Installed' : 'Bundled', installed && plugin.sha256?.slice(0, 12)]
+        .filter(Boolean)
+        .join(' · '),
+    ),
+  );
+  card.append(heading);
+  if (plugin.status === 'failed') card.append(failure(plugin));
+  if (installed) {
+    const actions = element('div', 'connection-actions');
+    const shadowed = state.plugins.some(
+      (entry) => entry.source === 'bundled' && entry.name === plugin.name,
+    );
+    if (!shadowed)
+      actions.append(actionButton('Upgrade', `upgrade:${plugin.name}`, () => openPlugin(plugin)));
+    if (shadowed || !pluginInUse(plugin.name, state.providers))
+      actions.append(actionButton('Remove', `remove:${plugin.name}`, () => confirmRemove(plugin)));
+    card.append(actions);
+  }
+  return card;
+}
+
+function focusKey(key) {
+  const target = key && dialog.querySelector(`[data-key="${CSS.escape(key)}"]`);
+  if (target?.getClientRects().length) target.focus();
+  else if (!addProvider.parentElement.hidden) addProvider.focus();
+  else title.focus();
+}
+
+function showList(key) {
+  const opened = !panel.hidden;
+  panel.hidden = true;
+  panel.replaceChildren();
+  list.hidden = false;
+  title.textContent = 'Providers';
+  if (opened) focusKey(key);
+}
+
+function showPanel(heading, opener, render) {
+  showError(null);
+  list.hidden = true;
+  panel.hidden = false;
+  panel.dataset.opener = opener;
+  title.textContent = heading;
+  render(panel);
+  dialog.scrollTop = 0;
+  const field = panel.querySelector('input, select, textarea');
+  if (field && matchMedia('(pointer: fine)').matches) field.focus();
+  else title.focus();
+}
+
+async function changed(key, message) {
+  showList();
+  try {
+    await refresh();
+    if (message) showError(new Error(message));
+  } catch (error) {
+    showError(error);
+  }
+  focusKey(key);
+}
+
+/** Runs a form's completion only while that form is open, and otherwise just updates the list. */
+function current(form, action) {
+  return (...args) => (form.isConnected ? action(...args) : refresh().catch(() => {}));
+}
+
+function openProvider(provider, message) {
+  const opener = provider ? `edit:${provider.name}` : 'add-provider';
+  let form;
+  showPanel(provider ? `Edit ${provider.name}` : 'Add provider', opener, (container) => {
+    form = renderProviderForm(container, {
+      provider,
+      plugins: state.plugins,
+      providers: state.providers,
+      message,
+      onCancel: () => showList(opener),
+      onSaved: (name) => current(form, changed)(`edit:${name}`),
+      onConflict: () => current(form, reloadProvider)(provider.name),
+    });
+  });
+}
+
+async function reloadProvider(name) {
+  try {
+    await refresh();
+  } catch (error) {
+    showList(`edit:${name}`);
+    showError(error);
+    return;
+  }
+  const provider = state.providers.find((entry) => entry.name === name);
+  if (provider && readable(provider))
+    openProvider(
+      provider,
+      'This provider changed elsewhere and was reloaded. Review it and save again.',
+    );
+  else if (provider) {
+    showList(`delete:${name}`);
+    showError(new Error(`${name} changed elsewhere and can’t be read.`));
+  } else changed('add-provider', `${name} was deleted elsewhere.`);
+}
+
+function openPlugin(plugin, message) {
+  const opener = plugin ? `upgrade:${plugin.name}` : 'add-plugin';
+  let form;
+  showPanel(plugin ? `Upgrade ${plugin.name}` : 'Add plugin', opener, (container) => {
+    form = renderPluginForm(container, {
+      plugin,
+      message,
+      onCancel: () => showList(opener),
+      onSaved: (name) => current(form, changed)(`upgrade:${name}`),
+      onConflict: (conflict) => current(form, reloadPlugin)(plugin.name, conflict),
+    });
+  });
+}
+
+async function reloadPlugin(name, message) {
+  try {
+    await refresh();
+  } catch (error) {
+    showList(`upgrade:${name}`);
+    showError(error);
+    return;
+  }
+  const plugin = state.plugins?.find((entry) => entry.name === name);
+  if (plugin?.source === 'installed') openPlugin(plugin, message);
+  else if (state.plugins) changed('add-plugin', `${name} was removed elsewhere.`);
+  else {
+    showList(`upgrade:${name}`);
+    showError(new Error(message));
+  }
+}
+
+function confirm(key, { title, description, label, busyLabel, action, after, conflict }) {
+  let next = key;
+  const confirmation = renderConfirmation(dialog, {
+    title,
+    description,
+    label,
+    onConfirm: async () => {
+      confirmation.update({ label: busyLabel, busy: true });
+      try {
+        await action();
+        next = after;
+        confirmation.dialog.close();
+        await changed(next);
+      } catch (error) {
+        if (error.status !== 412) {
+          confirmation.update({ label, message: error.message });
+          return;
+        }
+        confirmation.dialog.close();
+        await changed(key, conflict);
+      }
+    },
+  });
+  confirmation.dialog.onclose = () => {
+    confirmation.dialog.remove();
+    focusKey(next);
+  };
+}
+
+function confirmDelete(provider) {
+  confirm(`delete:${provider.name}`, {
+    title: `Delete ${provider.name}?`,
+    description:
+      'Its saved sign-ins are deleted too. Roles that use it stop working until it is recreated.',
+    label: 'Delete provider',
+    busyLabel: 'Deleting…',
+    action: () => deleteProvider(provider.name, provider.version),
+    after: 'add-provider',
+    conflict: `${provider.name} changed elsewhere. Check it before deleting it.`,
+  });
+}
+
+function confirmRemove(plugin) {
+  confirm(`remove:${plugin.name}`, {
+    title: `Remove ${plugin.name}?`,
+    description: 'Providers can no longer be created from it.',
+    label: 'Remove plugin',
+    busyLabel: 'Removing…',
+    action: () => removePlugin(plugin.name, plugin.version),
+    after: 'add-plugin',
+    conflict: `${plugin.name} changed elsewhere. Check it before removing it.`,
+  });
 }
 
 function render(connection) {

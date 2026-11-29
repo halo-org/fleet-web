@@ -1,0 +1,272 @@
+import { request } from './api.js';
+
+const flags = {
+  blobs: 'Read and create attachments',
+  workers: 'Keep private workers between calls',
+  credentials: 'Read saved sign-ins for this provider',
+  agents: 'Create agents, message them and read their history',
+  tool_calls: 'Read and cancel the agent’s other tool calls',
+};
+
+export const validName = (name) => /^[\w-]+$/.test(name);
+
+/** Whether Fleet could read a provider's stored record. Otherwise it has no plugin or access. */
+export const readable = (provider) => provider.plugin !== undefined;
+
+/** Whether a readable provider uses the plugin. */
+export function pluginInUse(name, providers) {
+  return providers.some((provider) => readable(provider) && provider.plugin === name);
+}
+
+/** Plain phrases for a provider's capabilities or a plugin's requirements, one per grant. */
+export function accessLines(capabilities = {}) {
+  return Object.entries(capabilities).flatMap(([key, value]) =>
+    value === false || value === null || (Array.isArray(value) && !value.length)
+      ? []
+      : access(key, value),
+  );
+}
+
+function access(key, value) {
+  if (Object.hasOwn(flags, key) && value === true) return [{ text: flags[key] }];
+  if (Array.isArray(value)) {
+    if (key === 'http' && value.every((origin) => typeof origin === 'string'))
+      return value.map((origin) => ({ text: `Send requests to ${origin}` }));
+    if (key === 'filesystem' && value.every(isObject)) return value.map(mount);
+    if (key === 'process' && value.every(isObject)) return value.map(command);
+    if (key === 'workspaces' && value.every((name) => typeof name === 'string'))
+      return value.map((name) => ({ text: `Use workspaces from ${name}` }));
+  }
+  if (key === 'process' && value === true)
+    return [{ text: 'Run any program on the server', risk: true }];
+  if (key === 'workspaces' && value === true) return [{ text: 'Use workspaces' }];
+  if (key === 'roles' && value === true) return [{ text: 'Read and write roles', risk: true }];
+  if (key === 'roles' && value === 'read') return [{ text: 'Read roles' }];
+  if (key === 'registry' && value === true)
+    return [{ text: 'Manage plugins and providers, with full control of Fleet', risk: true }];
+  if (key === 'registry' && value === 'read') return [{ text: 'View plugins and providers' }];
+  return [{ text: `${key}: ${JSON.stringify(value)}` }];
+}
+
+function mount({ host_path, guest_path, read_only }) {
+  return {
+    text: `Mount ${host_path || 'a directory'}${read_only ? ' read-only' : ''} at ${guest_path}`,
+  };
+}
+
+function command(entry) {
+  const { program, args = [], cwd, env = [], inherit_env } = entry;
+  const words = [program, ...(Array.isArray(args) ? args : [])];
+  if (
+    !Array.isArray(args) ||
+    !Array.isArray(env) ||
+    !words.every((word) => typeof word === 'string')
+  )
+    return { text: `process: ${JSON.stringify(entry)}` };
+  const details = [
+    cwd && `in ${quote(String(cwd))}`,
+    env.length && `setting ${env.join(', ')}`,
+    inherit_env && 'with Fleet’s environment',
+  ].filter(Boolean);
+  return {
+    text: `Run: ${words.map(quote).join(' ')}${details.length ? ` (${details.join(', ')})` : ''}`,
+  };
+}
+
+function quote(word) {
+  return /^[\w@%+=:./-]+$/.test(word) ? word : JSON.stringify(word);
+}
+
+/** The lines that differ between two grants, by their wording. */
+export function accessChanges(before, after) {
+  const from = accessLines(before);
+  const to = accessLines(after);
+  const { added, removed } = listChanges(
+    from.map((line) => line.text),
+    to.map((line) => line.text),
+  );
+  return {
+    added: to.filter((line) => added.includes(line.text)),
+    removed: from.filter((line) => removed.includes(line.text)),
+  };
+}
+
+export function listChanges(before = [], after = []) {
+  return {
+    added: after.filter((entry) => !before.includes(entry)),
+    removed: before.filter((entry) => !after.includes(entry)),
+  };
+}
+
+/** The parts of a grant only the user chooses: host directories and workspace providers. */
+export function bindings(capabilities = {}) {
+  return {
+    mounts: Object.fromEntries(
+      (Array.isArray(capabilities.filesystem) ? capabilities.filesystem : [])
+        .filter((entry) => isObject(entry) && entry.host_path)
+        .map((entry) => [entry.guest_path, entry.host_path]),
+    ),
+    workspaces: Array.isArray(capabilities.workspaces) ? capabilities.workspaces : [],
+  };
+}
+
+/** Capabilities filling in a plugin's requirements with the user's choices, without empty grants. */
+export function grant(requirements = {}, { mounts = {}, workspaces = [] } = {}) {
+  const capabilities = applyChoices(requirements, { mounts });
+  if (typeof requirements.workspaces === 'boolean')
+    capabilities.workspaces = requirements.workspaces ? [...workspaces] : [];
+  return Object.fromEntries(
+    Object.entries(capabilities).filter(
+      ([, value]) => value !== false && value !== null && !emptyList(value),
+    ),
+  );
+}
+
+/** Sets chosen host directories by guest path and, when given, the workspace providers. */
+export function applyChoices(capabilities, { mounts = {}, workspaces } = {}) {
+  const result = { ...capabilities };
+  if (Array.isArray(capabilities.filesystem))
+    result.filesystem = capabilities.filesystem.map((entry) => {
+      if (!isObject(entry) || !Object.hasOwn(mounts, entry.guest_path)) return entry;
+      const { host_path, ...rest } = entry;
+      return mounts[entry.guest_path] ? { host_path: mounts[entry.guest_path], ...rest } : rest;
+    });
+  if (workspaces) result.workspaces = [...workspaces];
+  return result;
+}
+
+/** Guest paths of mounts that have no host directory yet. */
+export function missingMounts(capabilities) {
+  return (Array.isArray(capabilities.filesystem) ? capabilities.filesystem : [])
+    .filter((entry) => isObject(entry) && !entry.host_path)
+    .map((entry) => entry.guest_path);
+}
+
+/** Whether two grants allow the same access, ignoring empty grants and key order. */
+export function sameGrant(a, b) {
+  return canonical(grant(a)) === canonical(grant(b));
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (!isObject(value)) return JSON.stringify(value);
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+}
+
+/**
+ * Whether a plugin upgrade's requirements would change what a stored provider is granted, so its
+ * access can be updated with the upgrade.
+ */
+export function changesGrant(entry, stored) {
+  if (!stored || !readable(stored) || entry.error || !entry.proposed) return false;
+  const choices = bindings(stored.capabilities);
+  const unchosen = entry.proposed.workspaces === true && !choices.workspaces.length;
+  return unchosen || !sameGrant(stored.capabilities, grant(entry.proposed, choices));
+}
+
+/**
+ * The `providers` of a plugin upgrade: new access for each chosen provider, at the version it was
+ * listed with. Fleet keeps their config.
+ */
+export function replacements(providers, chosen) {
+  return Object.fromEntries(
+    providers
+      .filter((provider) => chosen.has(provider.name))
+      .map(({ name, version }) => [name, { version, capabilities: chosen.get(name) }]),
+  );
+}
+
+function writeOnly(schema) {
+  return Object.entries(isObject(schema?.properties) ? schema.properties : {})
+    .filter(([, property]) => property?.writeOnly === true)
+    .map(([key]) => key);
+}
+
+/**
+ * A provider config from its fields, leaving out unset fields and empty secrets so Fleet keeps
+ * the saved secrets.
+ */
+export function configBody(schema, fields) {
+  const secrets = writeOnly(schema);
+  return Object.fromEntries(
+    fields
+      .filter((field) => !(field.empty && secrets.includes(field.name)))
+      .map((field) => [field.name, field.read()])
+      .filter(([, value]) => value !== undefined),
+  );
+}
+
+/** Parses the capabilities JSON field. */
+export function parseCapabilities(text) {
+  let value;
+  try {
+    value = JSON.parse(text || '{}');
+  } catch (error) {
+    throw new Error(`Access is not valid JSON. ${error.message}`);
+  }
+  if (!isObject(value)) throw new Error('Access must be a JSON object.');
+  return value;
+}
+
+/** Lists plugins, or returns null when Fleet cannot manage them. */
+export async function listPlugins() {
+  try {
+    return (await request('/plugins')).data;
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+}
+
+export async function listProviders() {
+  return (await request('/providers')).data;
+}
+
+export async function previewProvider(provider) {
+  return (await request('/provider-previews', { method: 'POST', body: provider })).data;
+}
+
+export function saveProvider(name, { plugin, config, capabilities }, version) {
+  return request(`/providers/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: { plugin, config, capabilities },
+    ...(version ? { version } : { create: true }),
+  });
+}
+
+export function deleteProvider(name, version) {
+  return request(`/providers/${encodeURIComponent(name)}`, { method: 'DELETE', version });
+}
+
+export async function previewPlugin(plugin) {
+  return (await request('/plugin-previews', { method: 'POST', body: plugin })).data;
+}
+
+export function installPlugin(name, { url, sha256 }) {
+  return request(`/plugins/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: { url, sha256 },
+    create: true,
+  });
+}
+
+export function upgradePlugin(name, { url, sha256, providers = {} }, version) {
+  return request(`/plugins/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: { url, sha256, ...(Object.keys(providers).length && { providers }) },
+    version,
+  });
+}
+
+export function removePlugin(name, version) {
+  return request(`/plugins/${encodeURIComponent(name)}`, { method: 'DELETE', version });
+}
+
+function isObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function emptyList(value) {
+  return Array.isArray(value) && !value.length;
+}
