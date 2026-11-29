@@ -10,6 +10,7 @@ import {
   deleteProvider,
   grant,
   installPlugin,
+  latest,
   listPlugins,
   missingMounts,
   parseCapabilities,
@@ -480,6 +481,54 @@ test('previews send their bodies and return the result', async (context) => {
       ['/api/plugin-previews', 'POST', { url: 'https://example.com/a.wasm' }],
     ],
   );
+});
+
+function loads() {
+  const pending = [];
+  return {
+    pending,
+    load() {
+      const { promise, resolve, reject } = Promise.withResolvers();
+      pending.push({ resolve, reject });
+      return promise;
+    },
+  };
+}
+
+const settle = () => new Promise(setImmediate);
+
+test('ignores a list that arrives after a newer one', async () => {
+  const { pending, load } = loads();
+  const shown = [];
+  const refresh = latest(load, (lists) => shown.push(lists));
+  const older = refresh();
+  const newer = refresh();
+  pending[1].resolve('new');
+  await newer;
+  pending[0].resolve('old');
+  await older;
+  assert.deepEqual(shown, ['new']);
+});
+
+test('a refresh overtaken by a newer one continues with the newest list', async () => {
+  const { pending, load } = loads();
+  const shown = [];
+  const refresh = latest(load, (lists) => shown.push(lists));
+  const older = refresh().then(() => shown.at(-1));
+  const failed = refresh().then(() => shown.at(-1));
+  const newer = refresh().then(() => shown.at(-1));
+  pending[1].reject(new Error('Unavailable'));
+  await settle();
+  assert.deepEqual(shown, []);
+  pending[2].resolve('new');
+  assert.deepEqual(await Promise.all([older, failed, newer]), ['new', 'new', 'new']);
+  pending[0].resolve('old');
+  await settle();
+  assert.deepEqual(shown, ['new']);
+
+  const newest = refresh();
+  pending[3].reject(new Error('Unavailable'));
+  await assert.rejects(newest, /Unavailable/);
 });
 
 test('hides management when Fleet has no plugins endpoint', async (context) => {
