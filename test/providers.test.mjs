@@ -260,6 +260,32 @@ test('leaves untouched and emptied secrets out of the config', () => {
   });
 });
 
+test('sends a secret marked for removal as null, and otherwise keeps or replaces it', () => {
+  const schema = {
+    type: 'object',
+    properties: { api_key: { type: 'string', writeOnly: true }, base_url: { type: 'string' } },
+  };
+  const base = { name: 'base_url', empty: false, read: () => 'https://a' };
+  // Untouched fields read as undefined. A field marked for removal is disabled and never read.
+  const secret = (value, removed) => ({
+    name: 'api_key',
+    empty: !value,
+    ...(removed !== undefined && { removed }),
+    read() {
+      if (removed) throw new Error('Read a removed secret.');
+      return value;
+    },
+  });
+  const body = (field) => configBody(schema, [field, base]);
+  assert.deepEqual(body(secret(undefined, false)), { base_url: 'https://a' });
+  assert.deepEqual(body(secret('new', false)), { api_key: 'new', base_url: 'https://a' });
+  assert.deepEqual(body(secret('new', true)), { api_key: null, base_url: 'https://a' });
+  assert.deepEqual(body(secret(undefined, true)), { api_key: null, base_url: 'https://a' });
+  // Adding a provider offers no removal.
+  assert.deepEqual(body(secret(undefined)), { base_url: 'https://a' });
+  assert.deepEqual(configBody(schema, [{ ...base, removed: true }]), { base_url: 'https://a' });
+});
+
 test('offers to update a provider whose access an upgrade changes, even if its config is hidden', () => {
   const stored = {
     name: 'work',

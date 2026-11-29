@@ -114,10 +114,14 @@ export function renderProviderForm(container, options) {
       configFields = definitions.map(([key, definition]) => {
         const entry = parameterField(key, definition, saved, `${id}-config`);
         const control = entry.element.querySelector('input:not([type="checkbox"]), textarea');
+        const remove = editing && definition.schema?.writeOnly === true && removeOption(entry);
         return {
           ...entry,
           get empty() {
             return control?.value === '';
+          },
+          get removed() {
+            return !!remove?.checked;
           },
         };
       });
@@ -597,6 +601,24 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
       return mounts.has(guest);
     },
   };
+}
+
+/** A checkbox that disables a secret's field so saving removes the saved value. */
+function removeOption({ element }) {
+  const controls = element.querySelectorAll('input, select, textarea, button');
+  const option = node('label', 'parameter-option');
+  const input = node('input');
+  input.type = 'checkbox';
+  input.setAttribute(
+    'aria-label',
+    `Remove saved value of ${element.querySelector('label').textContent}`,
+  );
+  input.onchange = () => {
+    for (const control of controls) control.disabled = input.checked;
+  };
+  option.append(input, node('span', '', 'Remove saved value'));
+  element.append(option);
+  return input;
 }
 
 function lineList(lines, empty) {
