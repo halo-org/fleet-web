@@ -212,6 +212,44 @@ export function parseCapabilities(text) {
   return value;
 }
 
+/**
+ * Runs `load` and passes its result to `apply`, ignoring results overtaken by a later run. Callers
+ * of overlapping runs all settle when the latest run does, so each continues with the newest result.
+ */
+export function latest(load, apply) {
+  let newest;
+  let pending = null;
+  return () => {
+    const run = {};
+    newest = run;
+    pending ??= deferred();
+    const done = pending;
+    load().then(
+      (result) => {
+        if (run !== newest) return;
+        pending = null;
+        try {
+          done.resolve(apply(result));
+        } catch (error) {
+          done.reject(error);
+        }
+      },
+      (error) => {
+        if (run !== newest) return;
+        pending = null;
+        done.reject(error);
+      },
+    );
+    return done.promise;
+  };
+}
+
+function deferred() {
+  const done = {};
+  done.promise = new Promise((resolve, reject) => Object.assign(done, { resolve, reject }));
+  return done;
+}
+
 /** Lists plugins, or returns null when Fleet cannot manage them. */
 export async function listPlugins() {
   try {

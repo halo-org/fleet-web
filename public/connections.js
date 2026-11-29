@@ -1,7 +1,14 @@
 import { request } from './api.js';
 import { icon, renderConfirmation } from './render.js';
 import { attemptText, offersPaste, signInChoices, startAuthorization } from './sign-in.js';
-import { deleteProvider, listPlugins, pluginInUse, readable, removePlugin } from './providers.js';
+import {
+  deleteProvider,
+  latest,
+  listPlugins,
+  pluginInUse,
+  readable,
+  removePlugin,
+} from './providers.js';
 import { renderPluginForm, renderProviderForm } from './provider-forms.js';
 
 const button = document.createElement('button');
@@ -53,7 +60,7 @@ const plugins = dialog.querySelector('.plugin-section');
 const pluginCards = dialog.querySelector('.plugin-cards');
 const attempts = new Map();
 let state = { providers: [], plugins: null };
-let refreshes = 0;
+const refresh = latest(loadLists, showLists);
 title.tabIndex = -1;
 plugins.querySelector('.section-chevron').append(icon('chevron'));
 addProvider.onclick = () => openProvider();
@@ -89,14 +96,15 @@ button.onclick = async () => {
   }
 };
 
-async function refresh() {
-  const current = ++refreshes;
-  const [{ data: providers }, { data: connections }, pluginList] = await Promise.all([
+function loadLists() {
+  return Promise.all([
     request('/providers'),
     request('/connections'),
     listPlugins().catch((error) => error),
   ]);
-  if (current !== refreshes) return;
+}
+
+function showLists([{ data: providers }, { data: connections }, pluginList]) {
   const failed = pluginList instanceof Error;
   state = { providers, plugins: failed ? null : pluginList };
   const managed = !!state.plugins;
@@ -228,21 +236,25 @@ function openProvider(provider, message) {
       message,
       onCancel: () => showList(opener),
       onSaved: (name) => current(form, changed)(`edit:${name}`),
-      onConflict: () => current(form, reloadProvider)(provider.name),
+      onConflict: () => reloadProvider(form, provider.name),
     });
   });
 }
 
-async function reloadProvider(name) {
+/** Reloads after a conflict, and acts only if `form` is still open once the lists are newest. */
+async function reloadProvider(form, name) {
   try {
     await refresh();
   } catch (error) {
+    if (!form.isConnected) return;
     showList(`edit:${name}`);
     showError(error);
     return;
   }
+  if (!form.isConnected) return;
   const provider = state.providers.find((entry) => entry.name === name);
-  if (provider && readable(provider))
+  if (!state.plugins) showList(`edit:${name}`);
+  else if (provider && readable(provider))
     openProvider(
       provider,
       'This provider changed elsewhere and was reloaded. Review it and save again.',
@@ -250,7 +262,10 @@ async function reloadProvider(name) {
   else if (provider) {
     showList(`delete:${name}`);
     showError(new Error(`${name} changed elsewhere and can’t be read.`));
-  } else changed('add-provider', `${name} was deleted elsewhere.`);
+  } else {
+    showList('add-provider');
+    showError(new Error(`${name} was deleted elsewhere.`));
+  }
 }
 
 function openPlugin(plugin, message) {
@@ -262,23 +277,27 @@ function openPlugin(plugin, message) {
       message,
       onCancel: () => showList(opener),
       onSaved: (name) => current(form, changed)(`upgrade:${name}`),
-      onConflict: (conflict) => current(form, reloadPlugin)(plugin.name, conflict),
+      onConflict: (conflict) => reloadPlugin(form, plugin.name, conflict),
     });
   });
 }
 
-async function reloadPlugin(name, message) {
+async function reloadPlugin(form, name, message) {
   try {
     await refresh();
   } catch (error) {
+    if (!form.isConnected) return;
     showList(`upgrade:${name}`);
     showError(error);
     return;
   }
+  if (!form.isConnected) return;
   const plugin = state.plugins?.find((entry) => entry.name === name);
   if (plugin?.source === 'installed') openPlugin(plugin, message);
-  else if (state.plugins) changed('add-plugin', `${name} was removed elsewhere.`);
-  else {
+  else if (state.plugins) {
+    showList('add-plugin');
+    showError(new Error(`${name} was removed elsewhere.`));
+  } else {
     showList(`upgrade:${name}`);
     showError(new Error(message));
   }
