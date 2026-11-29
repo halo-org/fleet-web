@@ -174,3 +174,9 @@
 .provider-review > .provider-heading {
   margin-top: 8px;
 }
+.provider-config .parameter-field > :disabled {
+  opacity: 0.5;
+}
+.provider-config .parameter-field > .parameter-option {
+  min-height: 36px;
+}

@@ -185,14 +185,17 @@ function writeOnly(schema) {
 
 /**
  * A provider config from its fields, leaving out unset fields and empty secrets so Fleet keeps
- * the saved secrets.
+ * the saved secrets. A secret marked for removal is sent as null, which removes it.
  */
 export function configBody(schema, fields) {
   const secrets = writeOnly(schema);
   return Object.fromEntries(
     fields
-      .filter((field) => !(field.empty && secrets.includes(field.name)))
-      .map((field) => [field.name, field.read()])
+      .map((field) => {
+        if (!secrets.includes(field.name)) return [field.name, field.read()];
+        if (field.removed) return [field.name, null];
+        return [field.name, field.empty ? undefined : field.read()];
+      })
       .filter(([, value]) => value !== undefined),
   );
 }
