@@ -13,7 +13,7 @@ npm ci
 npm start
 ```
 
-Open **http://127.0.0.1:3000**. API requests are proxied to **http://127.0.0.1:1337**. The backend needs its normal provider configuration. Available roles and their parameters come from the backend.
+Open **http://127.0.0.1:3000**. API requests are proxied to **http://127.0.0.1:1337**. Providers, roles and their parameters come from the backend. Backends that manage plugins at runtime can also have providers added in the **Providers** dialog.
 
 To use different ports:
 
@@ -23,9 +23,17 @@ PORT=3001 FLEET_API_URL=http://127.0.0.1:1338 npm start
 
 `HOST` defaults to `127.0.0.1`. Use `HOST=0.0.0.0` to make the UI reachable from another device on your network. The UI shows a sign-in page for the token set in the backend's `FLEET_ADMIN_TOKEN` and stores the session in an HttpOnly cookie. HTTPS is needed for installation, offline caching, and clipboard support when accessed through a non-localhost address.
 
+## Providers
+
+**Providers** in the sidebar lists each provider with its plugin and sign-in connections. A provider that failed to load shows Fleet's error.
+
+When Fleet offers `GET /plugins`, the dialog also adds, edits and deletes providers. The config form uses the plugin's schema with the same controls as role parameters, or a JSON field when the plugin has none. Secret fields start empty, and leaving them empty keeps the saved value. **Review access** asks Fleet what the config needs and lists it in plain words, marking running any program, writing roles and managing plugins and providers as high risk. Directories for mounts and workspace providers are chosen there, and **Edit as JSON** holds the exact capabilities that will be granted. Editing also lists the access added and removed. Deleting a provider deletes its saved sign-ins.
+
+**Plugins**, collapsed below the providers, lists bundled and installed plugins and why any failed to load. **Add plugin** checks the component at an HTTP(S) or `oci://` address, shows its SHA-256 and the interfaces it imports, and installs that component. **Upgrade** shows the new hash, the changed imports and how each provider's needs change. A provider's access changes only when **Update this provider's access** is checked, and keeps its chosen directories and workspace providers. Installed plugins that no provider uses can be removed. Backends without these endpoints show the dialog as before.
+
 ## Sign-in
 
-**Providers** in the sidebar shows each provider's connections. Fleet runs the OAuth exchange and stores the tokens; the browser only carries the provider's redirect back to Fleet.
+The **Providers** dialog shows each provider's connections. Fleet runs the OAuth exchange and stores the tokens; the browser only carries the provider's redirect back to Fleet.
 
 When the UI is open at `http://127.0.0.1` and the provider accepts its port, the sign-in page redirects to this UI, which passes the result to Fleet and tries to close the window. This also works when Fleet runs on another machine and you reach the UI through an SSH tunnel, for example `ssh -L 3000:127.0.0.1:3000 server`. Otherwise Fleet listens at the provider's registered address itself, which only a browser on the Fleet machine can reach. In either case, if the sign-in page ends on an address that doesn't load, paste that address into the Providers dialog. Opening the UI as `localhost` instead of `127.0.0.1` uses Fleet's own listener or the paste form.
 
@@ -121,7 +129,9 @@ The server versions the shell from its file contents, including the Markdown lib
 - `public/roles.js`: the role picker and parameter controls for new agents.
 - `public/role-view.js`: the role list, role pages and role editor form.
 - `public/role-editor.js`: role editing state and conversion between the form and role definitions.
-- `public/connections.js`: provider connections, API keys, and OAuth sign-in.
+- `public/connections.js`: the Providers dialog, provider connections, API keys, and OAuth sign-in.
+- `public/provider-forms.js`: the provider and plugin forms and their access review.
+- `public/providers.js`: provider and plugin requests, access wording and grants built from requirements.
 - `public/sign-in.js`: which sign-in a connection offers and starting an OAuth attempt.
 - `public/callback.js`: forwards OAuth redirects to Fleet. The server serves `callback.html` for any page address with `state` and `code` or `error` parameters.
 - `public/pwa.js`: installation and service worker registration.
@@ -166,7 +176,7 @@ npm test
 
 `nix flake check` runs both and builds the package and container image.
 
-Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, stall reasons and resumes, agent deletion and its retries, sign-in choices and OAuth attempts, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
+Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, stall reasons and resumes, agent deletion and its retries, sign-in choices and OAuth attempts, provider access wording, grants and management requests, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
 
 ## Package
 
