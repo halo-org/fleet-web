@@ -40,9 +40,9 @@ dialog.innerHTML = `
           <button type="button" class="text-button" data-key="add-plugin">Add plugin</button>
         </div>
       </details>
+      <p class="error-text" role="alert" hidden></p>
     </div>
     <div class="provider-panel" hidden></div>
-    <p class="error-text" role="alert" hidden></p>
   </div>`;
 document.body.append(dialog);
 dialog.querySelector('.icon-button').append(icon('close'));
@@ -62,6 +62,7 @@ const pluginCards = dialog.querySelector('.plugin-cards');
 const attempts = new Map();
 const submitting = new Set();
 let state = { providers: [], plugins: null };
+let warned = false;
 const refresh = latest(loadLists, showLists);
 title.tabIndex = -1;
 plugins.querySelector('.section-chevron').append(icon('chevron'));
@@ -91,6 +92,7 @@ function element(tag, className, text) {
 function showError(error) {
   errorText.textContent = error?.message || '';
   errorText.hidden = !error;
+  warned = false;
 }
 
 /** The control on screen with the key of `control`, which a redraw may have replaced. */
@@ -166,7 +168,10 @@ function showLists([{ data: providers }, { data: connections }, pluginList]) {
   plugins.hidden = !managed;
   if (managed) pluginCards.replaceChildren(...pluginList.map((plugin) => renderPlugin(plugin)));
   restore(keyed());
-  if (failed) showError(new Error(`Could not load plugins. ${pluginList.message}`));
+  if (failed) {
+    showError(new Error(`Could not load plugins. ${pluginList.message}`));
+    warned = true;
+  } else if (warned) showError(null);
 }
 
 function failure({ error }) {
