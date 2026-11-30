@@ -10,6 +10,7 @@ import {
   deleteProvider,
   grant,
   installPlugin,
+  keepInput,
   latest,
   listPlugins,
   missingMounts,
@@ -529,6 +530,59 @@ test('a refresh overtaken by a newer one continues with the newest list', async 
   const newest = refresh();
   pending[3].reject(new Error('Unavailable'));
   await assert.rejects(newest, /Unavailable/);
+});
+
+function control(key, { localName = 'input', value = '' } = {}) {
+  return {
+    localName,
+    dataset: { key },
+    value,
+    focused: null,
+    selection: null,
+    selectionStart: localName === 'input' ? value.length : undefined,
+    selectionEnd: localName === 'input' ? value.length : undefined,
+    selectionDirection: localName === 'input' ? 'none' : undefined,
+    focus(options) {
+      this.focused = options;
+    },
+    setSelectionRange(...range) {
+      this.selection = range;
+    },
+  };
+}
+
+test('a redraw keeps entered text, focus and caret for the same keys and drops the rest', () => {
+  const typing = { ...control('api-key:a', { value: 'sk-12' }), selectionStart: 2 };
+  const restore = keepInput(
+    [typing, control('api-key:b', { value: 'sk-9' }), control('api-key:c', { value: 'sk-0' })],
+    typing,
+  );
+  const redrawn = [control('api-key:a'), control('api-key:b'), control('api-key:d')];
+  restore(redrawn);
+  assert.deepEqual(
+    redrawn.map(({ value, focused, selection }) => ({ value, focused, selection })),
+    [
+      { value: 'sk-12', focused: { preventScroll: true }, selection: [2, 5, 'none'] },
+      { value: 'sk-9', focused: null, selection: null },
+      { value: '', focused: null, selection: null },
+    ],
+  );
+});
+
+test('a redraw returns focus to a redrawn button and leaves controls that stayed alone', () => {
+  const button = control('sign-out:a', { localName: 'button' });
+  const redrawn = control('sign-out:a', { localName: 'button' });
+  keepInput([button], button)([redrawn]);
+  assert.deepEqual([redrawn.focused, redrawn.selection], [{ preventScroll: true }, null]);
+
+  const stayed = control('add-provider', { localName: 'button' });
+  keepInput([stayed], stayed)([stayed]);
+  assert.equal(stayed.focused, null);
+
+  const gone = control('api-key:a', { value: 'sk-1' });
+  const other = control('api-key:b');
+  keepInput([gone], gone)([other]);
+  assert.deepEqual([other.value, other.focused], ['', null]);
 });
 
 test('hides management when Fleet has no plugins endpoint', async (context) => {

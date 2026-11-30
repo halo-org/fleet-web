@@ -3,6 +3,7 @@ import { icon, renderConfirmation } from './render.js';
 import { attemptText, offersPaste, signInChoices, startAuthorization } from './sign-in.js';
 import {
   deleteProvider,
+  keepInput,
   latest,
   listPlugins,
   pluginInUse,
@@ -59,6 +60,7 @@ const addProvider = dialog.querySelector('[data-key="add-provider"]');
 const plugins = dialog.querySelector('.plugin-section');
 const pluginCards = dialog.querySelector('.plugin-cards');
 const attempts = new Map();
+const submitting = new Set();
 let state = { providers: [], plugins: null };
 const refresh = latest(loadLists, showLists);
 title.tabIndex = -1;
@@ -74,6 +76,11 @@ dialog.addEventListener('close', () => {
   if (!dialog.open) showList();
 });
 
+/** A key naming a list control by the connection it belongs to, which survives a redraw. */
+function controlKey(kind, ...parts) {
+  return [kind, ...parts.map(encodeURIComponent)].join(':');
+}
+
 function element(tag, className, text) {
   const item = document.createElement(tag);
   item.className = className;
@@ -86,9 +93,30 @@ function showError(error) {
   errorText.hidden = !error;
 }
 
-/** Opens the dialog on the list, without a form left from when it was last open. */
+/** The control on screen with the key of `control`, which a redraw may have replaced. */
+function onScreen(control) {
+  return control.isConnected
+    ? control
+    : list.querySelector(`[data-key="${CSS.escape(control.dataset.key)}"]`);
+}
+
+/** Clears sent text from its field on screen, unless the user has changed it since. */
+function clearSent(input, value) {
+  const field = onScreen(input);
+  if (field?.value === value) field.value = '';
+}
+
+/** Lets a list form be sent again, through its button on screen. */
+function release(button) {
+  submitting.delete(button.dataset.key);
+  const current = onScreen(button);
+  if (current) current.disabled = false;
+}
+
+/** Opens the dialog on the list, without a form or text left from when it was last open. */
 function showDialog() {
   showList();
+  for (const input of cards.querySelectorAll('input')) input.value = '';
   dialog.showModal();
 }
 
@@ -116,6 +144,8 @@ function showLists([{ data: providers }, { data: connections }, pluginList]) {
   const failed = pluginList instanceof Error;
   state = { providers, plugins: failed ? null : pluginList };
   const managed = !!state.plugins;
+  const keyed = () => list.querySelectorAll('[data-key]');
+  const restore = keepInput(keyed(), document.activeElement);
   cards.replaceChildren(
     ...providers.map((provider) => {
       const card = element('section', 'provider-card');
@@ -135,6 +165,7 @@ function showLists([{ data: providers }, { data: connections }, pluginList]) {
   addProvider.parentElement.hidden = !managed;
   plugins.hidden = !managed;
   if (managed) pluginCards.replaceChildren(...pluginList.map((plugin) => renderPlugin(plugin)));
+  restore(keyed());
   if (failed) showError(new Error(`Could not load plugins. ${pluginList.message}`));
 }
 
@@ -219,13 +250,19 @@ function showPanel(heading, opener, render) {
 
 async function changed(key, message) {
   showList();
+  const focused = document.activeElement;
   try {
     await refresh();
     if (message) showError(new Error(message));
   } catch (error) {
     showError(error);
   }
-  focusKey(key);
+  const active = document.activeElement;
+  const moved =
+    active !== document.body &&
+    active !== focused &&
+    (active.dataset.key === undefined || active.dataset.key !== focused.dataset?.key);
+  if (!moved) focusKey(key);
 }
 
 /** Runs a form's completion only while that form is open, and otherwise just updates the list. */
@@ -386,10 +423,12 @@ function render(connection) {
       manage.href = connection.manage_url;
       manage.target = '_blank';
       manage.rel = 'noopener noreferrer';
+      manage.dataset.key = controlKey('manage', connection.id);
       actions.append(manage);
     }
     const signOut = element('button', 'text-button', 'Sign out');
     signOut.type = 'button';
+    signOut.dataset.key = controlKey('sign-out', connection.id);
     signOut.onclick = async () => {
       signOut.disabled = true;
       showError(null);
@@ -422,6 +461,7 @@ function render(connection) {
       const starting = attempt?.method === method.name && !attempt.url;
       const signIn = element('button', 'primary-button', starting ? 'Connecting…' : method.title);
       signIn.disabled = Boolean(attempt);
+      signIn.dataset.key = controlKey('sign-in', connection.id, method.name);
       signIn.onclick = () => authorize(connection, method, signIn);
       card.append(signIn);
     } else if (method.kind === 'api_key') {
@@ -432,32 +472,39 @@ function render(connection) {
       key.autocomplete = 'off';
       key.required = true;
       key.setAttribute('aria-label', `${connection.title} API key`);
+      key.dataset.key = controlKey('api-key', connection.id, method.name);
       const save = element('button', 'primary-button', method.title);
       save.type = 'submit';
+      save.dataset.key = controlKey('save-key', connection.id, method.name);
+      save.disabled = submitting.has(save.dataset.key);
       form.append(key, save);
       form.onsubmit = async (event) => {
         event.preventDefault();
+        const value = key.value;
+        submitting.add(save.dataset.key);
         save.disabled = true;
         showError(null);
         try {
           await request(`/connections/${encodeURIComponent(connection.id)}/credential`, {
             method: 'PUT',
-            body: { method: method.name, key: key.value },
+            body: { method: method.name, key: value },
           });
-          key.value = '';
+          submitting.delete(save.dataset.key);
+          clearSent(key, value);
           await refresh();
         } catch (error) {
-          save.disabled = false;
+          release(save);
           showError(error);
         }
       };
       card.append(form);
     }
   }
-  if (attempt?.url) {
+  if (attempt?.url && connection.methods.some((entry) => entry.name === attempt.method)) {
     card.append(element('p', '', attemptText(attempt)));
     const link = element('a', 'text-button', 'Open sign-in page');
     link.id = `sign-in-${attempt.id}`;
+    link.dataset.key = controlKey('sign-in-page', connection.id, attempt.id);
     link.href = attempt.url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
@@ -484,23 +531,28 @@ function paste(connection, attempt) {
   address.autocomplete = 'off';
   address.required = true;
   address.setAttribute('aria-label', `${connection.title} sign-in address`);
+  address.dataset.key = controlKey('sign-in-address', connection.id, attempt.id);
   const finish = element('button', 'primary-button', 'Finish sign-in');
   finish.type = 'submit';
+  finish.dataset.key = controlKey('finish-sign-in', connection.id, attempt.id);
+  finish.disabled = submitting.has(finish.dataset.key);
   form.append(address, finish);
   form.onsubmit = async (event) => {
     event.preventDefault();
+    const value = address.value;
+    submitting.add(finish.dataset.key);
     finish.disabled = true;
     showError(null);
     try {
       await request(
         `/connections/${encodeURIComponent(connection.id)}/authorizations/${encodeURIComponent(attempt.id)}/callback`,
-        { method: 'POST', body: { url: address.value } },
+        { method: 'POST', body: { url: value } },
       );
-      address.value = '';
+      clearSent(address, value);
     } catch (error) {
       showError(error);
     } finally {
-      finish.disabled = false;
+      release(finish);
     }
   };
   return form;
