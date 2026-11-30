@@ -244,6 +244,37 @@ export function latest(load, apply) {
   };
 }
 
+/**
+ * Notes the text in keyed fields and which keyed control has focus, with its caret, and returns a
+ * function that puts them back on the redrawn controls with the same keys. Keys that are gone are
+ * dropped.
+ */
+export function keepInput(controls, active) {
+  const values = new Map();
+  let focus = null;
+  for (const control of controls) {
+    const { key } = control.dataset;
+    if (control.localName === 'input' && control.value) values.set(key, control.value);
+    if (control === active)
+      focus = {
+        key,
+        start: control.selectionStart,
+        end: control.selectionEnd,
+        direction: control.selectionDirection,
+      };
+  }
+  return (redrawn) => {
+    for (const control of redrawn) {
+      const { key } = control.dataset;
+      if (values.has(key)) control.value = values.get(key);
+      if (key !== focus?.key || control === active) continue;
+      control.focus({ preventScroll: true });
+      if (typeof focus.start === 'number')
+        control.setSelectionRange(focus.start, focus.end, focus.direction);
+    }
+  };
+}
+
 function deferred() {
   const done = {};
   done.promise = new Promise((resolve, reject) => Object.assign(done, { resolve, reject }));
