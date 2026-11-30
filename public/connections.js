@@ -70,6 +70,9 @@ dialog.addEventListener('cancel', (event) => {
   event.preventDefault();
   showList(panel.dataset.opener);
 });
+dialog.addEventListener('close', () => {
+  if (!dialog.open) showList();
+});
 
 function element(tag, className, text) {
   const item = document.createElement(tag);
@@ -83,10 +86,15 @@ function showError(error) {
   errorText.hidden = !error;
 }
 
-button.onclick = async () => {
+/** Opens the dialog on the list, without a form left from when it was last open. */
+function showDialog() {
   showList();
-  if (!cards.childElementCount) cards.append(element('p', 'connection-empty', 'Loading…'));
   dialog.showModal();
+}
+
+button.onclick = async () => {
+  if (!cards.childElementCount) cards.append(element('p', 'connection-empty', 'Loading…'));
+  showDialog();
   showError(null);
   try {
     await refresh();
@@ -193,7 +201,7 @@ function showList(key) {
   panel.replaceChildren();
   list.hidden = false;
   title.textContent = 'Providers';
-  if (opened) focusKey(key);
+  if (opened && dialog.open) focusKey(key);
 }
 
 function showPanel(heading, opener, render) {
@@ -536,7 +544,7 @@ async function poll(connection, attempt) {
     if (data.status === 'failed')
       throw new Error(data.error || 'Sign-in failed. Please try again.');
     if (data.status === 'complete') {
-      if (!dialog.open) dialog.showModal();
+      if (!dialog.open) showDialog();
       return;
     }
   }
