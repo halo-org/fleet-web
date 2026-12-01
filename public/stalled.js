@@ -1,5 +1,6 @@
 import { prepareWrite, request, write } from './api.js';
 import { compare } from './state.js';
+import { toolLabel } from './trace.js';
 
 // Fleet sends a reason's kind and names, never text. Unknown kinds get no detail.
 const reasons = {
@@ -12,6 +13,10 @@ const reasons = {
     ['role', 'tool'],
     ({ role, tool }) => `Role “${role}” uses tool “${tool}”, which doesn’t exist.`,
   ],
+  toolkit_not_found: [
+    ['role', 'toolkit'],
+    ({ role, toolkit }) => `Role “${role}” uses toolkit “${toolkit}”, which doesn’t exist.`,
+  ],
   invalid_model_parameters: [
     ['role'],
     ({ role }) => `Role “${role}” can’t apply the agent’s parameters to its model.`,
@@ -19,6 +24,10 @@ const reasons = {
   invalid_tool_parameters: [
     ['role'],
     ({ role }) => `Role “${role}” can’t apply the agent’s parameters to its tools.`,
+  ],
+  invalid_toolkit_parameters: [
+    ['role'],
+    ({ role }) => `Role “${role}” can’t apply the agent’s parameters to its toolkits.`,
   ],
   invalid_extension_parameters: [
     ['role'],
@@ -32,10 +41,20 @@ const reasons = {
     ['tool'],
     ({ tool }) => `Tool “${tool}” can’t be used until its connection or settings are fixed.`,
   ],
+  toolkit_error: [
+    ['toolkit'],
+    ({ toolkit }) =>
+      `Toolkit “${toolkit}” can’t be used until its connection or settings are fixed.`,
+  ],
+  tools_error: [
+    ['role'],
+    ({ role }) =>
+      `Role “${role}” can’t load its tools and toolkits until a connection or settings are fixed.`,
+  ],
   unknown_tool_error: [
     ['alias'],
-    ({ alias }) =>
-      `A call to unknown tool “${alias}” can’t be answered until its tool provider is fixed.`,
+    ({ alias, toolkit }) =>
+      `A call to unknown tool “${toolLabel({ toolkit, tool: alias })}” can’t be answered until its tool provider is fixed.`,
   ],
 };
 

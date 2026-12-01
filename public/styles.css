@@ -1249,6 +1249,10 @@ summary.trace-line:active,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.trace-row[open] > .trace-line .trace-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .trace-row[data-kind='input'] .trace-symbol {
   color: var(--accent-text);
 }
@@ -1420,6 +1424,15 @@ summary.trace-line:active,
   color: var(--muted);
   font-size: 11px;
   padding: 10px 0 20px;
+}
+.working-indicator > :last-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.working-indicator .spinner {
+  flex-shrink: 0;
 }
 /* Status lines fade in, so one that only shows between two steps does not blink. */
 .working-indicator,

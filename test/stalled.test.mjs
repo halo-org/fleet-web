@@ -30,6 +30,39 @@ test('formats known stall reasons from their kind and names', () => {
     stallReason({ kind: 'invalid_tool_parameters', role: 'writer' }),
     'Role “writer” can’t apply the agent’s parameters to its tools.',
   );
+  assert.equal(
+    stallReason({ kind: 'tools_error', role: 'triage' }),
+    'Role “triage” can’t load its tools and toolkits until a connection or settings are fixed.',
+  );
+});
+
+test('toolkit stalls name the toolkit', () => {
+  assert.equal(
+    stallReason({
+      kind: 'toolkit_not_found',
+      role: 'broken',
+      alias: 'linear',
+      toolkit: 'linear:default',
+    }),
+    'Role “broken” uses toolkit “linear:default”, which doesn’t exist.',
+  );
+  assert.equal(
+    stallReason({ kind: 'invalid_toolkit_parameters', role: 'writer' }),
+    'Role “writer” can’t apply the agent’s parameters to its toolkits.',
+  );
+  assert.equal(
+    stallReason({ kind: 'toolkit_error', toolkit: 'linear:default' }),
+    'Toolkit “linear:default” can’t be used until its connection or settings are fixed.',
+  );
+  const unknown = { kind: 'unknown_tool_error', alias: 'create_issue' };
+  assert.equal(
+    stallReason(unknown),
+    'A call to unknown tool “create_issue” can’t be answered until its tool provider is fixed.',
+  );
+  assert.equal(
+    stallReason({ ...unknown, toolkit: 'linear' }),
+    'A call to unknown tool “linear · create_issue” can’t be answered until its tool provider is fixed.',
+  );
 });
 
 test('unknown kinds and malformed reasons have no detail', () => {

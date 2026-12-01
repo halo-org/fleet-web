@@ -20,7 +20,7 @@ import {
 import { distanceFromEnd, followPosition, switchedPosition } from './scroll.js';
 import { enableSidebarSwipe } from './sidebar.js';
 import { TitleEdit, agentTitle, initialTitle, newestMetadata } from './titles.js';
-import { backgroundCalls, traceRows } from './trace.js';
+import { backgroundCalls, toolLabel, traceRows } from './trace.js';
 import { renderTrace } from './trace-render.js';
 import { renderBackground } from './background.js';
 import {
@@ -690,7 +690,7 @@ function scheduleRender(updateEvents = true) {
       : compacting
         ? 'Compacting context…'
         : trace && tools.length
-          ? `Running ${tools.length === 1 ? tools[0].tool : `${tools.length} tools`}…`
+          ? `Running ${tools.length === 1 ? toolLabel(tools[0]) : `${tools.length} tools`}…`
           : 'Working…';
     // A stalled agent isn't working; the notice takes the indicator's place.
     const stall = stallState(focused);
