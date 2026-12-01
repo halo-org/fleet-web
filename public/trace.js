@@ -35,6 +35,10 @@ export function inputSummary(input) {
   return compactText(JSON.stringify(input));
 }
 
+export function toolLabel(call) {
+  return call.toolkit ? `${call.toolkit} · ${call.tool}` : call.tool;
+}
+
 function contentText(content = []) {
   return content
     .map((block) => (block.type === 'text' ? block.text : `[${block.type}]`))
@@ -76,7 +80,7 @@ export function backgroundCalls(events, tools = [], children = []) {
       const loaded = calls.get(tool.id);
       return {
         id: tool.id,
-        name: tool.tool,
+        name: toolLabel(tool),
         summary: loaded ? inputSummary(loaded.block.input) : '',
         loaded: !!loaded,
         children: children
@@ -118,10 +122,11 @@ export function traceRows(events, tools = [], preview = null, children = [], act
   function toolRow(call, event = null, streaming = false) {
     const id = call.id;
     const result = results.get(id);
+    const named = call.tool ? call : pending.get(id);
     return {
       key: `tool:${id}`,
       kind: 'tool',
-      name: call.tool || pending.get(id)?.tool || 'Tool',
+      name: named?.tool ? toolLabel(named) : 'Tool',
       summary:
         inputSummary(call.input) ||
         (event || streaming ? '' : `Call ${id} · earlier call not loaded`),

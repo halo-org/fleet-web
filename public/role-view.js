@@ -1,4 +1,5 @@
 import { node, icon, copyButton, renderConfirmation } from './render.js';
+import { targetPath, targetValue } from './role-targets.js';
 
 export function renderRoleList(container, entries) {
   const roles = entries.toSorted((a, b) => (a.title || a.name).localeCompare(b.title || b.name));
@@ -39,6 +40,7 @@ export function renderRole(container, role, onNewAgent) {
   }
 
   const tools = Object.entries(role.tools || {});
+  const toolkits = Object.entries(role.toolkits || {});
   const parameters = Object.entries(role.parameters || {});
   const compaction = role.compaction || {};
   const sections = [
@@ -48,6 +50,11 @@ export function renderRole(container, role, onNewAgent) {
       tools.map(([alias, tool]) => selectionRow(alias, tool.name, tool.config)),
       'No tools',
     ),
+    toolkits.length &&
+      section(
+        'Toolkits',
+        toolkits.map(([alias, toolkit]) => selectionRow(alias, toolkit.name, toolkit.config)),
+      ),
     role.workspace &&
       section('Workspace', [
         selectionRow(
@@ -144,7 +151,7 @@ export function renderRoleEditor(container, edit, actions) {
       editorField(
         'Settings',
         controls.settings,
-        'Model, tools, workspace, parameters and compaction as JSON.',
+        'Model, tools, toolkits, workspace, parameters and compaction as JSON.',
       ),
     ].filter(Boolean),
   );
@@ -204,26 +211,6 @@ export function renderRoleDelete(container, edit, title, onConfirm) {
   const update = (message = '') =>
     confirmation.update({ label: label(), busy: edit.deleting, message });
   return { dialog: confirmation.dialog, update };
-}
-
-export function targetPath(target) {
-  const base = { model: ['model'], tool: ['tools', target.tool], workspace: ['workspace'] }[
-    target.type
-  ];
-  return [...(base || [target.type]), ...target.path].join('.');
-}
-
-export function targetValue(role, target) {
-  const root = {
-    model: role.model?.config,
-    tool: role.tools?.[target.tool]?.config,
-    workspace: role.workspace,
-  }[target.type];
-  return target.path.reduce((value, key) => (isObject(value) ? value[key] : undefined), root);
-}
-
-function isObject(value) {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
 function textButton(label, onclick) {

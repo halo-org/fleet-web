@@ -76,6 +76,48 @@ test('the same tool key survives preview, pending, and result transitions', () =
   assert.equal(traceRows([model], [pending('a')], partial).length, 1);
 });
 
+test('calls to a toolkit’s tools are labelled with the toolkit wherever they appear', () => {
+  const toolkit = { toolkit: 'linear', tool: 'create_issue' };
+  const log = new Conversation();
+  log.previewEvent({ type: 'preview', data: JSON.stringify(preview('1', [])) });
+  log.previewEvent({
+    type: 'preview_block',
+    data: JSON.stringify({ index: 0, type: 'tool_call', id: 'a', ...toolkit }),
+  });
+  const live = traceRows([], [], log.preview);
+  const done = result('3', 'b');
+  const rows = traceRows([
+    response('2', [{ ...call('a'), ...toolkit }, { ...call('b'), ...toolkit }, call('c')]),
+    done,
+  ]);
+  const orphan = traceRows(
+    [result('4', 'e')],
+    [
+      { ...pending('d'), toolkit: 'github', tool: 'create_issue' },
+      { ...pending('e'), ...toolkit },
+    ],
+  );
+  const running = backgroundCalls([], [{ ...pending('f', true), ...toolkit }]);
+
+  assert.equal(live[0].name, 'linear · create_issue');
+  assert.deepEqual(
+    rows.map((row) => row.name),
+    ['linear · create_issue', 'linear · create_issue', 'read'],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.result),
+    [undefined, done, undefined],
+  );
+  assert.deepEqual(
+    orphan.map((row) => [row.name, row.status]),
+    [
+      ['linear · create_issue', 'complete'],
+      ['github · create_issue', 'pending'],
+    ],
+  );
+  assert.equal(running[0].name, 'linear · create_issue');
+});
+
 test('text and reasoning rows identify the preview they replace', () => {
   const input = event('10', { type: 'input', content: [text('Hello')] });
   const output = [{ type: 'reasoning', content: 'Consider' }, text('Hi')];
