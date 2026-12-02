@@ -54,6 +54,19 @@ export function isStalled(agent) {
 }
 
 /**
+ * Root agents to mark in the sidebar: those that are stalled or have stalled agents below them.
+ * `held` is the open agent's root, kept while its notice shows, so a retry that stalls again
+ * doesn't blink.
+ */
+export function stalledRoots(agents, held = null) {
+  return new Set(
+    agents
+      .filter((agent) => !agent.parent && (isStalled(agent) || agent.id === held))
+      .map((agent) => agent.id),
+  );
+}
+
+/**
  * The conversation's notice for an agent's activity. The agent's own reason leads; otherwise
  * the reason of a stalled descendant, once one has been found.
  */
