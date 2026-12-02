@@ -375,7 +375,7 @@ export function relativeTime(time) {
       : `${Math.floor(minutes / 1440)}d`;
 }
 
-export function renderAgentList(container, agents, activeId, title, roleTitle, emptyText) {
+export function renderAgentList(container, agents, activeId, title, roleTitle, stalled, emptyText) {
   const old = new Map(
     [...container.querySelectorAll('.agent-row')].map((element) => [element.dataset.id, element]),
   );
@@ -386,7 +386,8 @@ export function renderAgentList(container, agents, activeId, title, roleTitle, e
     let element = old.get(agent.id);
     const time = agent.inbox === 'snoozed' ? agent.until : agent.since;
     const role = roleTitle(agent.role);
-    const signature = `${JSON.stringify(agent)}:${title(agent)}:${role}:${relativeTime(time)}:${agent.id === activeId}`;
+    const stall = stalled.has(agent.id);
+    const signature = `${JSON.stringify(agent)}:${title(agent)}:${role}:${relativeTime(time)}:${agent.id === activeId}:${stall}`;
     if (!element) {
       element = node('a', 'agent-row');
       element.dataset.id = agent.id;
@@ -398,8 +399,10 @@ export function renderAgentList(container, agents, activeId, title, roleTitle, e
       element.title = title(agent);
       const meta = node('span', 'agent-meta');
       meta.append(
-        node('span', `state-dot ${agent.inbox}`),
-        document.createTextNode(agent.interrupt_pending ? 'Interrupting…' : role),
+        node('span', `state-dot ${stall ? 'stalled' : agent.inbox}`),
+        document.createTextNode(
+          stall ? 'Stalled' : agent.interrupt_pending ? 'Interrupting…' : role,
+        ),
       );
       const timestamp = node('time', 'agent-time', relativeTime(time));
       timestamp.dateTime = new Date(time).toISOString();

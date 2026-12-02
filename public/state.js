@@ -81,16 +81,25 @@ export class AgentList {
       .sort((a, b) => compare(a.id, b.id));
   }
 
-  section(inbox) {
-    return this.agents
-      .values()
-      .filter((agent) => !agent.parent && agent.inbox === inbox && !isPinned(agent))
+  /**
+   * Root agents in an inbox section, apart from pins. Agents in `stalled` lead the chats instead,
+   * newest first, so they are found whatever their inbox.
+   */
+  section(inbox, stalled = new Set()) {
+    const roots = this.agents.values().filter((agent) => !agent.parent && !isPinned(agent));
+    const listed = roots
+      .filter((agent) => agent.inbox === inbox && !stalled.has(agent.id))
       .sort((a, b) => {
         const orderA = a.position.split(':')[1];
         const orderB = b.position.split(':')[1];
         const direction = inbox === 'snoozed' ? 1 : -1;
         return direction * (compare(orderA, orderB) || compare(a.id, b.id));
       });
+    if (inbox !== 'pending') return listed;
+    const lifted = roots
+      .filter((agent) => stalled.has(agent.id))
+      .sort((a, b) => b.since - a.since || compare(b.id, a.id));
+    return [...lifted, ...listed];
   }
 }
 
