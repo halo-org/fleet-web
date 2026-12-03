@@ -186,7 +186,9 @@ function code(text) {
 
 function section(label, rows) {
   const element = node('section', 'role-section');
-  element.append(node('h2', 'role-section-heading', label), ...rows.filter(Boolean));
+  const list = node('div', 'role-rows');
+  list.append(...rows.filter(Boolean));
+  element.append(node('h2', 'role-section-heading', label), list);
   return element;
 }
 

@@ -354,8 +354,10 @@ function section(label, rows, empty) {
   const element = node('section', 'role-section');
   const heading = node('h2', 'role-section-heading', label);
   const items = rows.filter(Boolean);
-  element.append(heading, ...items);
-  if (!items.length && empty) element.append(node('p', 'role-empty', empty));
+  const list = node('div', 'role-rows');
+  list.append(...items);
+  if (!items.length && empty) list.append(node('p', 'role-empty', empty));
+  element.append(heading, list);
   return element;
 }
 

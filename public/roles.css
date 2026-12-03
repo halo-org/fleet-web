@@ -185,64 +185,147 @@
     min-height: 52px;
   }
 }
-/* One field to a row, in a column narrow enough that none is stretched. */
-.parameter-fields:not(:empty) {
-  display: grid;
-  gap: 18px;
-  max-width: 440px;
-  margin: 24px auto 8px;
+/*
+ * A form is a list of settings: what each is on the left and its control on the right, a line
+ * between one and the next. Longer controls take the row below their label.
+ */
+.field-list,
+.parameter-entry {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 1px 2px #0000000a;
+}
+.field-list:empty {
+  display: none;
+}
+/* Rows keep clear of the card's edge, and so do the lines between them. */
+.field-list > .parameter-field,
+.field-list > .provider-config > .parameter-field,
+.field-list > p,
+.field-list > .provider-config > p,
+.parameter-entry > .parameter-group > .parameter-field {
+  margin: 0 14px;
+  padding: 9px 0;
+}
+.field-list > :not(:first-child, .provider-config),
+.field-list > .provider-config:not(:first-child, :empty) > :first-child,
+.field-list > .provider-config > * + *,
+.parameter-entry > .parameter-group > .parameter-field {
+  border-top: 1px solid var(--line);
+}
+.provider-config {
+  display: contents;
+}
+.parameter-fields {
+  max-width: 480px;
+  margin: 18px auto 10px;
 }
 .parameter-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 13rem);
+  column-gap: 20px;
+  align-items: start;
   min-width: 0;
 }
 .parameter-heading {
+  grid-column: 1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  min-height: 22px;
-  margin-bottom: 5px;
+  min-height: 28px;
   font-size: 13px;
   font-weight: 500;
 }
-.parameter-reset {
-  color: var(--muted);
-  font-size: 12px;
-  padding: 2px 0 2px 8px;
-  font-weight: 400;
+.parameter-heading label {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.parameter-reset:hover {
-  color: var(--text);
-}
+.parameter-reset,
 .parameter-required {
+  flex-shrink: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 400;
 }
-/* One look for every field: the same height, edge and focus, whatever kind of value it takes. */
-.parameter-field > input:not([type='checkbox']),
-.parameter-field > select,
-.parameter-field > textarea,
-.connection-key input,
-.provider-review textarea.parameter-json {
-  width: 100%;
-  min-height: 36px;
-  padding: 7px 11px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font-size: 14px;
-  line-height: 20px;
-  transition: border-color var(--quick);
+.parameter-reset {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--well);
+  transition:
+    background-color 0.2s,
+    color var(--quick);
+}
+.parameter-reset:active {
+  background: var(--selected);
+  color: var(--text);
+  transition-duration: 0s;
 }
 @media (hover: hover) {
-  .parameter-field > input:not([type='checkbox']):hover,
-  .parameter-field > select:hover,
-  .parameter-field > textarea:hover,
-  .connection-key input:hover,
-  .provider-review textarea.parameter-json:hover {
-    border-color: var(--faint);
+  .parameter-reset:hover {
+    background: var(--well-hover);
+    color: var(--text);
   }
+}
+.parameter-description,
+.parameter-hint,
+.parameter-problem,
+.parameter-field > .parameter-option {
+  grid-column: 1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.parameter-description {
+  margin-top: -4px;
+  padding-bottom: 4px;
+}
+.parameter-hint:empty {
+  display: none;
+}
+.parameter-problem {
+  grid-column: 1 / -1;
+  padding-top: 4px;
+  color: var(--danger);
+}
+.parameter-field > .parameter-option {
+  padding-top: 4px;
+}
+/* A short control sits beside its label, however much is written under the label. */
+.parameter-field > :is(input, select, .parameter-value) {
+  grid-column: 2;
+  grid-row: 1 / span 4;
+}
+.parameter-field > .parameter-value {
+  align-self: center;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.parameter-field > .parameter-toggle {
+  justify-self: end;
+  margin: 5px 0 0;
+}
+/* Text of several lines, lists and groups of fields take the width of the row. */
+.parameter-field:has(> textarea, > fieldset) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.parameter-field > :is(textarea, fieldset) {
+  order: 1;
+  margin-top: 2px;
+  margin-bottom: 3px;
+}
+.parameter-field:has(> textarea, > fieldset) > :is(.parameter-hint, .parameter-problem) {
+  order: 2;
+  padding-top: 6px;
 }
 /* Numbers are typed. The stepper arrows only crowd the field. */
 .parameter-field > input[type='number'] {
@@ -253,11 +336,11 @@
 }
 .parameter-field > select {
   appearance: none;
-  padding-right: 34px;
+  padding-right: 32px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2366666d' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 15px;
+  background-position: right 8px center;
+  background-size: 14px;
   cursor: pointer;
 }
 @media (prefers-color-scheme: dark) {
@@ -268,6 +351,7 @@
 .parameter-field > textarea,
 .provider-review textarea.parameter-json {
   display: block;
+  padding: 6px 9px;
   resize: vertical;
 }
 /* Where text areas can grow with what is typed, there is no grip to drag. */
@@ -282,37 +366,25 @@
 .parameter-field > .parameter-json,
 .provider-review textarea.parameter-json {
   font-family: var(--mono);
-  font-size: 12.5px;
-}
-.parameter-description,
-.parameter-hint {
-  color: var(--muted);
   font-size: 12px;
-  line-height: 1.5;
-  display: block;
-  margin: 5px 0 0;
-}
-.parameter-hint:empty {
-  display: none;
 }
 .parameter-toggle {
   appearance: none;
   display: block;
   position: relative;
-  width: 38px;
-  height: 22px;
+  width: 32px;
+  height: 19px;
   border-radius: 999px;
   border: 0;
   background: var(--selected);
   cursor: pointer;
-  margin: 8px 0;
   transition: background-color var(--quick);
 }
 .parameter-toggle::before {
   content: '';
   position: absolute;
-  width: 18px;
-  height: 18px;
+  width: 15px;
+  height: 15px;
   left: 2px;
   top: 2px;
   border-radius: 50%;
@@ -324,10 +396,10 @@
   background: var(--accent);
 }
 .parameter-toggle:checked::before {
-  translate: 16px;
+  translate: 13px;
 }
 .parameter-toggle:indeterminate::before {
-  translate: 8px;
+  translate: 6.5px;
 }
 @media (forced-colors: active) {
   .parameter-toggle {
@@ -345,9 +417,10 @@
 .parameter-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 8px 0;
+  gap: 8px 14px;
+  min-width: 0;
   margin: 0;
+  padding: 2px 0;
   border: 0;
 }
 .parameter-option {
@@ -359,13 +432,24 @@
 .parameter-option input {
   accent-color: var(--accent);
 }
+/* On a phone every control takes the row below its label, apart from a switch. */
 @media (max-width: 600px) {
-  .parameter-field > input:not([type='checkbox']),
-  .parameter-field > select,
-  .parameter-field > textarea {
-    min-height: 44px;
-    padding: 11px 12px;
-    font-size: 16px;
+  .parameter-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .parameter-field:has(> .parameter-toggle, > .parameter-value) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .parameter-field > :is(input:not([type='checkbox']), select) {
+    grid-column: 1;
+    grid-row: auto;
+    order: 1;
+    margin-top: 4px;
+  }
+  .parameter-field:has(> input:not([type='checkbox']), > select)
+    > :is(.parameter-hint, .parameter-problem) {
+    order: 2;
+    padding-top: 6px;
   }
 }
 .main[data-view='roles'] .composer-dock,
@@ -392,23 +476,50 @@
   margin: 0;
   text-align: left;
 }
-.role-list {
+/*
+ * What is read is laid out as what is edited: a card of rows under each heading. The rows of a
+ * list to choose from light up whole, so they keep clear of the card's edge instead of lines.
+ */
+.role-list,
+.role-rows,
+.provider-group > .provider-rows,
+.connection-card {
+  min-width: 0;
   margin: 0;
-  padding: 0;
+  padding: 4px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 1px 2px #0000000a;
   list-style: none;
 }
-.role-list li + li {
-  border-top: 1px solid var(--line);
+/*
+ * One edge for all text. Cards reach past it by their own padding, so a title, a heading and
+ * the rows inside a card all start in line.
+ */
+.role-list,
+.role-rows,
+.provider-group > .provider-rows,
+.connection-card,
+.role-prompt,
+:is(.role-editor, .provider-form) .field-list,
+.field-sections > .parameter-field > .parameter-composite > :is(.parameter-group, .parameter-entries),
+.form-footer {
+  margin-inline: -14px;
+}
+.field-sections > .parameter-field > textarea {
+  width: calc(100% + 28px);
+  margin-inline: -14px;
 }
 .role-entry {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-height: 52px;
+  gap: 1px;
+  min-height: 40px;
   justify-content: center;
-  margin: 0 -10px;
-  padding: 10px;
-  border-radius: var(--radius);
+  padding: 6px 10px;
+  border-radius: 8px;
   outline-offset: -2px;
 }
 .role-entry:active {
@@ -426,8 +537,8 @@
   min-width: 0;
 }
 .role-entry-title {
-  font-size: 14px;
-  font-weight: 550;
+  font-size: 13px;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 .roles-view code {
@@ -442,7 +553,7 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--muted);
 }
 .role-badge {
@@ -455,14 +566,19 @@
   font-size: 11px;
   line-height: 18px;
 }
+/*
+ * Three levels on a page: its title, the quiet headings of its sections, and the rows in them.
+ * Sections stand well apart and each heading sits close to what it heads.
+ */
 .role-header {
-  margin-bottom: 28px;
+  margin-bottom: 26px;
 }
 .role-header h1 {
   margin: 0;
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
   overflow-wrap: anywhere;
 }
 .role-header h1:focus {
@@ -477,12 +593,15 @@
   overflow-wrap: anywhere;
 }
 .role-header-description {
+  max-width: 60ch;
   margin: 10px 0 0;
   color: var(--muted);
   font-size: 14px;
 }
 .role-start {
-  margin-top: 18px;
+  min-height: 32px;
+  margin-top: 16px;
+  padding: 5px 14px;
 }
 .role-section + .role-section {
   margin-top: 24px;
@@ -492,31 +611,32 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 30px;
-  margin: 0 0 4px;
-  font-size: 12px;
-  font-weight: 500;
+  min-height: 20px;
+  margin: 0 0 6px;
+  padding: 0;
   color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 .role-section-heading .icon-button {
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
 }
 .role-section-heading svg {
   width: 14px;
   height: 14px;
 }
-/* The chevron sits in the indent, so a long value wraps below the name rather than the name. */
+/* Every row starts at the same edge. A row that opens says so with a chevron at its end. */
 .role-line {
   position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 8px;
-  min-height: 32px;
-  margin: 0 -8px;
-  padding: 6px 8px 6px 26px;
-  border-radius: var(--radius-sm);
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 8px;
   font-size: 13px;
   list-style: none;
   outline-offset: -2px;
@@ -524,8 +644,7 @@
 summary.role-line {
   cursor: pointer;
 }
-summary.role-line:active,
-.role-row[open] > .role-line {
+summary.role-line:active {
   background: var(--hover);
 }
 @media (hover: hover) {
@@ -534,10 +653,14 @@ summary.role-line:active,
   }
 }
 .role-chevron {
-  position: absolute;
-  top: calc(6px + 0.5lh - 5px);
-  left: 8px;
+  order: 1;
+  flex-shrink: 0;
+  width: 10px;
+  margin-left: auto;
   color: var(--faint);
+}
+.role-line:has(.role-value) .role-chevron {
+  margin-left: 0;
 }
 .role-chevron svg {
   width: 10px;
@@ -551,7 +674,7 @@ summary.role-line:active,
 .role-label {
   flex: 0 1 auto;
   min-width: 0;
-  font-weight: 550;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 .role-key {
@@ -565,30 +688,29 @@ summary.role-line:active,
   overflow-wrap: anywhere;
 }
 .role-details {
-  padding: 6px 0 10px 18px;
+  padding: 2px 10px 10px;
 }
 .role-details > * + * {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 .role-prompt,
 .role-error pre {
-  margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  margin: 0 -14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
   background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 1px 2px #0000000a;
   font-size: 12px;
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.role-prompt {
-  font-size: 13px;
-}
 .role-prose,
 .role-field {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -606,7 +728,7 @@ summary.role-line:active,
 }
 .role-empty {
   margin: 0;
-  padding: 6px 0 6px 18px;
+  padding: 5px 10px;
   font-size: 13px;
   color: var(--muted);
 }
@@ -624,8 +746,8 @@ summary.role-line:active,
   min-width: 0;
 }
 .role-tool-list li {
-  padding: 3px 0;
-  font-size: 13px;
+  padding: 2px 0;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 .role-tool-target {
@@ -646,7 +768,7 @@ summary.role-line:active,
 }
 .role-tool-title {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 .role-error p {
@@ -667,29 +789,54 @@ summary.role-line:active,
   color: var(--muted);
   font-size: 13px;
 }
+/* Forms keep to a narrower measure than pages, so their rows are not stretched thin. */
+.role-editor,
+.provider-form {
+  max-width: 580px;
+}
+.role-editor-fields {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .role-settings {
   display: grid;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
 }
 .role-settings-toggle {
   justify-self: start;
   margin-left: -10px;
 }
-/* Forms keep to a narrower measure than pages, so fields are not stretched thin. */
-.role-editor,
-.provider-form {
-  max-width: 560px;
-}
-.role-editor-fields {
+/*
+ * Settings that are groups of their own stand as sections: a title, then their fields as a
+ * list, or an entry for each thing they hold.
+ */
+.field-sections {
   display: grid;
-  gap: 20px;
+  gap: 24px;
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
-/* A setting made of settings: its fields step in behind a rule, under its own label. */
+.field-sections > .parameter-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+.field-sections > .parameter-field > .parameter-heading {
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.field-sections > .parameter-field > .parameter-description {
+  margin-top: 1px;
+}
+.field-sections > .parameter-field > :is(textarea, fieldset) {
+  margin-top: 6px;
+  margin-bottom: 0;
+}
 .parameter-composite {
   min-width: 0;
   margin: 0;
@@ -697,104 +844,119 @@ summary.role-line:active,
   border: 0;
 }
 .parameter-group {
-  display: grid;
-  gap: 16px;
   min-width: 0;
 }
+/* A group of fields inside a row steps in behind a rule. As a section it is a list. */
 .parameter-composite > .parameter-group {
-  margin-top: 4px;
+  display: grid;
+  gap: 4px;
   padding-left: 14px;
   border-left: 1px solid var(--line);
 }
+.field-sections > .parameter-field > .parameter-composite > .parameter-group,
+.parameter-entry > .parameter-group {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+.field-sections > .parameter-field > .parameter-composite > .parameter-group {
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 1px 2px #0000000a;
+}
+.field-sections > .parameter-field > .parameter-composite > .parameter-group > .parameter-field {
+  margin: 0 14px;
+  padding: 9px 0;
+}
+.field-sections
+  > .parameter-field
+  > .parameter-composite
+  > .parameter-group
+  > .parameter-field
+  + .parameter-field {
+  border-top: 1px solid var(--line);
+}
 .parameter-entry-list {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 .parameter-entry-list:empty {
   display: none;
 }
-.parameter-entry {
-  min-width: 0;
-  margin: 0;
-  padding: 8px 14px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+/* An entry inside a list of fields is set into it, not raised from it. */
+.field-list .parameter-entry {
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--card-edge);
 }
-.parameter-entry .parameter-group {
-  gap: 12px;
-}
+/* Each thing in a list is a list of fields of its own, under its name or number. */
 .parameter-entry-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin: 0 -8px 6px 0;
+  min-height: 36px;
+  padding: 3px 6px 3px 14px;
 }
 .parameter-entry-label {
   color: var(--muted);
   font-size: 12px;
+  font-weight: 600;
 }
+/* A name reads as the entry's title, and shows it is a field when pointed at or typed in. */
 .parameter-entry-head input {
   flex: 1;
   min-width: 0;
-  min-height: 36px;
-  margin: 4px 0;
-  padding: 7px 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  font-size: 14px;
-  font-weight: 500;
+  margin-left: -9px;
+  background-color: transparent;
+  font-weight: 600;
+}
+.parameter-entry-head input::placeholder {
+  font-weight: 400;
 }
 .parameter-entry-head .icon-button {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
 }
 .parameter-entry-head .icon-button svg {
   width: 14px;
   height: 14px;
 }
-.parameter-problem {
-  margin: 5px 0 0;
-  color: var(--danger);
-  font-size: 12px;
-}
+/* Add is the outline of the entry it will make. */
 .parameter-add {
-  margin: 6px 0 0 -10px;
+  width: 100%;
+  min-height: 34px;
+  margin: 8px 0 0;
+  border: 1px dashed var(--faint);
+  border-radius: var(--radius-card);
+  color: var(--muted);
 }
 .parameter-entry-list:empty + .parameter-add {
   margin-top: 0;
 }
-/* A switch sits beside its label, as in other settings. */
-.parameter-field:has(> .parameter-toggle) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  align-content: start;
-  column-gap: 16px;
+.field-sections > .parameter-field > textarea {
+  min-height: calc(5lh + 20px);
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
+  background-color: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 1px 2px #0000000a;
+  font-size: 13px;
+  line-height: 1.6;
 }
-.parameter-field:has(> .parameter-toggle) .parameter-heading {
-  margin: 0;
-}
-.parameter-field > .parameter-toggle {
-  margin: 0;
-}
-.parameter-field:has(> .parameter-toggle) :is(.parameter-description, .parameter-hint) {
-  grid-column: 1 / -1;
-}
-.parameter-field > .role-editor-prompt {
-  min-height: calc(8lh + 16px);
-}
-.role-editor .parameter-json {
-  min-height: calc(8lh + 16px);
+.role-editor .parameter-group .parameter-json {
+  min-height: 28px;
 }
 /* A form's error and actions stay in view at its end, however long it is. */
 .form-footer {
   position: sticky;
   bottom: 0;
   z-index: 1;
-  margin-top: 28px;
-  padding: 12px 0 16px;
+  margin-top: 24px;
+  padding: 12px 14px 16px;
   border-top: 1px solid var(--line);
   background: var(--bg);
 }
@@ -811,9 +973,9 @@ summary.role-line:active,
   align-items: center;
   gap: 8px;
 }
-.form-actions .text-button {
-  min-height: 38px;
-  padding: 8px 14px;
+.form-actions :is(.primary-button, .text-button) {
+  min-height: 34px;
+  padding: 6px 14px;
 }
 .form-actions .role-delete {
   margin-left: auto;
@@ -821,29 +983,29 @@ summary.role-line:active,
 }
 @media (max-width: 760px) {
   .roles-view {
-    padding: var(--status-space) 16px 32px;
+    padding: var(--status-space) 20px 32px;
   }
   .role-selection-title {
     font-size: 22px;
   }
   .role-entry {
-    margin: 0 -8px;
-    padding: 11px 8px;
+    min-height: 48px;
+    padding: 8px 10px;
   }
   .role-entry-title {
-    font-size: 16px;
+    font-size: 15px;
   }
   .role-entry-description {
-    font-size: 14px;
+    font-size: 13px;
   }
   .role-line {
-    min-height: 42px;
-    padding-top: 9px;
-    padding-bottom: 9px;
+    min-height: 38px;
+    padding-top: 8px;
+    padding-bottom: 8px;
     font-size: 14px;
   }
-  .role-chevron {
-    top: calc(9px + 0.5lh - 5px);
+  .role-start {
+    min-height: 44px;
   }
   .role-prose,
   .role-field,
@@ -851,20 +1013,26 @@ summary.role-line:active,
   .role-tool-list li,
   .role-tool-title,
   .role-prompt {
-    font-size: 14px;
+    font-size: 13px;
   }
-  .form-actions .text-button {
+  .form-actions :is(.primary-button, .text-button) {
     min-height: 44px;
     font-size: 15px;
   }
-  .parameter-entry-head input {
-    min-height: 44px;
-    padding: 11px 12px;
-    font-size: 16px;
-  }
   .parameter-entry-head .icon-button {
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
+  }
+  .parameter-heading {
+    font-size: 15px;
+  }
+  .parameter-description,
+  .parameter-hint,
+  .parameter-problem {
+    font-size: 13px;
+  }
+  .parameter-add {
+    min-height: 40px;
   }
   .roles-view:has(.form-footer) {
     padding-bottom: 0;

@@ -5,6 +5,9 @@
   --surface: #fff;
   --hover: #ececea;
   --selected: #e5e5e2;
+  --well: #f1f1ee;
+  --well-hover: #eaeae7;
+  --card-edge: #1f1f2314;
   --text: #1f1f23;
   --muted: #66666d;
   --faint: #85858c;
@@ -24,6 +27,7 @@
   --radius: 9px;
   --radius-lg: 13px;
   --radius-xl: 20px;
+  --radius-card: 12px;
   --column: 760px;
   --sidebar-width: 264px;
   --bar: 52px;
@@ -57,6 +61,9 @@
     --surface: #222225;
     --hover: #28282c;
     --selected: #303035;
+    --well: #2c2c30;
+    --well-hover: #333338;
+    --card-edge: #ffffff12;
     --text: #ececef;
     --muted: #9c9ca4;
     --faint: #7b7b84;
@@ -2076,14 +2083,55 @@ dialog[open]::backdrop {
   line-height: 1.6;
   margin: 14px 0;
 }
+/*
+ * One look for every field: a filled well with no edge of its own, which takes an edge and a
+ * soft ring when it has focus. The clear outline is what forced colors draw.
+ */
+.parameter-field > :is(input:not([type='checkbox']), select, textarea),
+.parameter-entry-head input,
+.connection-key input,
+.provider-review textarea.parameter-json,
+.dialog-content :is(input:not([type='checkbox']), textarea) {
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  outline: 2px solid transparent;
+  outline-offset: -1px;
+  background-color: var(--well);
+  font-size: 13px;
+  line-height: 20px;
+  transition:
+    background-color var(--quick),
+    border-color var(--quick),
+    box-shadow var(--quick);
+}
+@media (hover: hover) {
+  .parameter-field > :is(input:not([type='checkbox']), select, textarea):hover,
+  .parameter-entry-head input:hover,
+  .connection-key input:hover,
+  .provider-review textarea.parameter-json:hover,
+  .dialog-content :is(input:not([type='checkbox']), textarea):hover {
+    background-color: var(--well-hover);
+  }
+}
+.parameter-field > :is(input:not([type='checkbox']), select, textarea):focus-visible,
+.parameter-entry-head input:focus-visible,
+.connection-key input:focus-visible,
+.provider-review textarea.parameter-json:focus-visible,
+.dialog-content :is(input:not([type='checkbox']), textarea):focus-visible {
+  border-color: var(--accent);
+  background-color: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+/* A dialog's one field is what it is for, so it is a little larger. */
 .dialog-content input,
 .dialog-content textarea {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 9px 12px;
-  width: 100%;
-  background: var(--bg);
+  min-height: 34px;
   margin: 5px 0 14px;
+  padding: 6px 11px;
+  font-size: 14px;
 }
 .dialog-content textarea {
   font-family: var(--mono);
@@ -2143,10 +2191,10 @@ dialog[open]::backdrop {
   justify-content: space-between;
   gap: 16px;
   width: 100%;
-  min-height: 48px;
+  min-height: 42px;
   padding: 0;
   border-bottom: 1px solid var(--line);
-  font-size: 14px;
+  font-size: 13px;
   text-align: left;
 }
 :is(a, button).settings-row {
@@ -2176,7 +2224,7 @@ label.settings-row {
 }
 .dialog-content .settings-row input {
   flex: none;
-  width: 38px;
+  width: 32px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -2208,7 +2256,7 @@ label.settings-row {
   margin: 4px 0 0;
 }
 .settings-shortcuts div {
-  min-height: 40px;
+  min-height: 34px;
 }
 .settings-shortcuts dd {
   margin: 0;
@@ -2581,14 +2629,19 @@ label.settings-row {
   .value-list {
     font-size: 14px;
   }
-  .dialog-content input,
-  .dialog-content textarea {
-    font-size: 16px;
-  }
   .primary-button,
   .outline-button {
     min-height: 44px;
     font-size: 15px;
+  }
+  /* Text stays at 16px so a phone does not zoom in on a focused field. */
+  .parameter-field > :is(input:not([type='checkbox']), select, textarea),
+  .parameter-entry-head input,
+  .connection-key input,
+  .dialog-content :is(input:not([type='checkbox']), textarea) {
+    min-height: 40px;
+    padding: 8px 11px;
+    font-size: 16px;
   }
 }
 .attachments {
