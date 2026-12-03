@@ -34,7 +34,7 @@ export function renderProviderForm(container, options) {
   const editing = !!provider;
   const form = node('form', 'provider-form');
   form.noValidate = true;
-  const fields = node('div', 'provider-fields');
+  const fields = node('div', 'provider-fields field-list');
   let name;
   if (!editing) {
     name = textInput(`${id}-name`);
@@ -45,7 +45,10 @@ export function renderProviderForm(container, options) {
   let available = [];
   if (editing) {
     const fixed = node('div', 'parameter-field');
-    fixed.append(node('div', 'parameter-heading', 'Plugin'), node('p', '', provider.plugin));
+    fixed.append(
+      node('div', 'parameter-heading', 'Plugin'),
+      node('p', 'parameter-value', provider.plugin),
+    );
     fields.append(fixed);
   } else {
     available = plugins.filter((entry) => entry.status === 'loaded');
@@ -322,7 +325,7 @@ export function renderPluginForm(container, options) {
   const upgrading = !!plugin;
   const form = node('form', 'provider-form');
   form.noValidate = true;
-  const fields = node('div', 'provider-fields');
+  const fields = node('div', 'provider-fields field-list');
   let name;
   if (!upgrading) {
     name = textInput(`${id}-name`);
