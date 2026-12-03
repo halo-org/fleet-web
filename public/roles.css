@@ -519,6 +519,45 @@ summary.role-line:active,
   font-size: 12px;
   color: var(--muted);
 }
+.role-tool-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.role-tool-list li,
+.role-tool-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.role-tool-list li {
+  padding: 3px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.role-tool-target {
+  min-width: 0;
+  color: var(--muted);
+}
+.role-tool-target::before {
+  content: '→\00a0' / '';
+}
+.role-tool-target code {
+  padding: 0;
+  background: none;
+}
+.role-tool-summary {
+  flex: 1 1 12em;
+  min-width: 0;
+  color: var(--muted);
+}
+.role-tool-title {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .role-error p {
   margin: 0 0 12px;
   font-size: 13px;
@@ -615,6 +654,8 @@ summary.role-line:active,
   .role-prose,
   .role-field,
   .role-empty,
+  .role-tool-list li,
+  .role-tool-title,
   .role-prompt {
     font-size: 13px;
   }

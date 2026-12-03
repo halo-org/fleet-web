@@ -10,6 +10,7 @@ import { request, prepareWrite, write, subscribe, newId } from './api.js';
 import { AgentList, Conversation, compare, minimum } from './state.js';
 import { RolePicker } from './roles.js';
 import { RoleEdit } from './role-editor.js';
+import { providerTools } from './role-tools.js';
 import {
   renderRole,
   renderRoleDelete,
@@ -1207,10 +1208,15 @@ async function openRoles(page, name, from) {
       target = editRole(view, data);
     } else if (name) {
       view.title = data.title || data.name;
-      target = renderRole(container, data, () => {
-        rolePicker.select(name);
-        location.hash = 'new';
-      });
+      target = renderRole(
+        container,
+        data,
+        () => {
+          rolePicker.select(name);
+          location.hash = 'new';
+        },
+        providerTools(view.controller.signal),
+      );
     } else {
       renderRoleList(container, data);
       const links = [...container.querySelectorAll('a')];

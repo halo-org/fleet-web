@@ -46,7 +46,7 @@ When a service asks for more access than its sign-in granted, the connection say
 - Pinned, chats, working, snoozed, and settled sections. Settled agents load on demand.
 - Pinned agents stay at the top of the sidebar while they work, in the order they were pinned. Pins are stored by Fleet. A snoozed pin returns to the top when it wakes. Settling an agent unpins it.
 - Searchable roles and parameter controls generated from their schemas.
-- A role view under **Roles** in the sidebar, also reached from the role name in the composer. It lists every role, including hidden ones. A role's page shows its model, tools, toolkits, workspace, parameters, compaction and system prompt, and can start a new agent with that role.
+- A role view under **Roles** in the sidebar, also reached from the role name in the composer. It lists every role, including hidden ones. A role's page shows its model, tools, toolkits, workspace, parameters, compaction and system prompt, and can start a new agent with that role. Opening a toolkit lists its tools by alias, each with its title or the first line of its description, and the tool's name when the alias differs. Opening a tool shows its title and description. Each provider's tools are fetched once per visit, when one of its rows is first opened.
 - A role editor for creating and updating roles. Title, description, visibility and system prompt have their own fields. Model, tools, toolkits, workspace, parameters and compaction are edited as JSON. Drafts are kept in the browser until saved or cancelled. If another client changes the role while you edit, your draft is kept and saving again replaces the current version. **Delete role** in the editor asks for confirmation. If another client changed the role since it was loaded, it is deleted only after you confirm again. Agents using a deleted role stall on their next turn. To recover one, recreate the role and resume the agent.
 - Messages sent while the agent works steer the current turn. Hold the send button, right-click it or press Alt Enter to queue for the next turn instead. Steering messages appear in the conversation right away. Queued messages stack as single lines above the composer until their turn starts. The send button becomes interrupt while a turn or synchronous tool call is running and the composer is empty. Interrupting stops the turn and leaves async tool calls running.
 - Live replies, resumable state updates, and older history loading.
@@ -130,6 +130,7 @@ The server versions the shell from its file contents, including the Markdown lib
 - `public/roles.js`: the role picker and parameter controls for new agents.
 - `public/role-view.js`: the role list, role pages and role editor form.
 - `public/role-targets.js`: where a role parameter's target points in a role definition.
+- `public/role-tools.js`: fetching a provider's tools and finding a role's tool or toolkit among them.
 - `public/role-editor.js`: role editing state and conversion between the form and role definitions.
 - `public/connections.js`: the Providers dialog, provider connections, API keys, and OAuth sign-in.
 - `public/provider-forms.js`: the provider and plugin forms and their access review.
@@ -147,7 +148,7 @@ The collection subscription stays open. Selecting an agent adds a state subscrip
 
 Writes reuse their IDs and idempotency keys when retried. An uncertain send is retained across reloads so retrying cannot create a duplicate message.
 
-The role view requires a backend with `GET /roles/{name}`. Editing requires `PUT /roles/{name}` with `Idempotency-Key`, and either `If-Match: "<version>"` to update or `If-None-Match: *` to create, as added in Fleet #5.
+The role view requires a backend with `GET /roles/{name}`. Editing requires `PUT /roles/{name}` with `Idempotency-Key`, and either `If-Match: "<version>"` to update or `If-None-Match: *` to create, as added in Fleet #5. Tool and toolkit details require `GET /providers/{name}/tools`. Without it, rows open to their config alone.
 
 Notifications require a backend with `GET /notifications` and `PUT` and `DELETE /notifications/devices/{id}`, as described in Fleet's README. The switch reports an error if they are missing. Backends that send the earlier `turn_completed` messages get a general notification.
 

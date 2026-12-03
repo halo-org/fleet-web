@@ -1,5 +1,6 @@
 import { node, icon, copyButton, renderConfirmation } from './render.js';
 import { targetPath, targetValue } from './role-targets.js';
+import { lookUpTools } from './role-tools.js';
 
 export function renderRoleList(container, entries) {
   const roles = entries.toSorted((a, b) => (a.title || a.name).localeCompare(b.title || b.name));
@@ -23,7 +24,7 @@ export function renderRoleList(container, entries) {
   );
 }
 
-export function renderRole(container, role, onNewAgent) {
+export function renderRole(container, role, onNewAgent, loadTools) {
   const header = node('header', 'role-header');
   const title = node('h1', '', role.title || role.name);
   title.tabIndex = -1;
@@ -47,13 +48,21 @@ export function renderRole(container, role, onNewAgent) {
     section('Model', [selectionRow(role.model.name, '', role.model.config)]),
     section(
       'Tools',
-      tools.map(([alias, tool]) => selectionRow(alias, tool.name, tool.config)),
+      tools.map(([alias, tool]) =>
+        selectionRow(alias, tool.name, tool.config, () =>
+          lookUpTools(loadTools, 'tool', tool.name),
+        ),
+      ),
       'No tools',
     ),
     toolkits.length &&
       section(
         'Toolkits',
-        toolkits.map(([alias, toolkit]) => selectionRow(alias, toolkit.name, toolkit.config)),
+        toolkits.map(([alias, toolkit]) =>
+          selectionRow(alias, toolkit.name, toolkit.config, () =>
+            lookUpTools(loadTools, 'toolkit', toolkit.name),
+          ),
+        ),
       ),
     role.workspace &&
       section('Workspace', [
@@ -278,15 +287,57 @@ function row(primary, secondary, details = [], collapsible = details.length > 0)
   return element;
 }
 
-function selectionRow(name, secondary, config = {}) {
+function selectionRow(name, secondary, config = {}, lookUp) {
   const settings = Object.keys(config).length;
-  return row(
+  const offered = lookUp && node('div');
+  const element = row(
     node('code', 'role-key', name),
     [secondary, settings && `${settings} ${settings === 1 ? 'setting' : 'settings'}`]
       .filter(Boolean)
       .join(' · '),
-    settings ? [json(config)] : [],
+    [offered, settings && json(config)].filter(Boolean),
   );
+  if (offered) element.addEventListener('toggle', () => showTools(offered, lookUp), { once: true });
+  return element;
+}
+
+async function showTools(container, lookUp) {
+  container.replaceChildren(prose('Loading…'));
+  const result = await lookUp().catch(() => ({ status: 'failed' }));
+  const message = {
+    failed: 'Could not load tools.',
+    unknown: `No provider named ${result.provider}.`,
+    missing: 'Not offered by its provider.',
+  }[result.status];
+  if (message) container.replaceChildren(prose(message));
+  else if (result.tools) container.replaceChildren(toolList(result.tools));
+  else if (result.tool?.title || result.tool?.description)
+    container.replaceChildren(
+      ...[
+        result.tool.title && node('p', 'role-tool-title', result.tool.title),
+        result.tool.description && prose(result.tool.description),
+      ].filter(Boolean),
+    );
+  else container.remove();
+}
+
+function toolList(tools) {
+  if (!tools.length) return prose('No tools');
+  const list = node('ul', 'role-tool-list');
+  for (const tool of tools) {
+    const item = node('li');
+    const name = node('span', 'role-tool-name');
+    name.append(node('code', '', tool.alias));
+    if (tool.alias !== tool.name) {
+      const target = node('span', 'role-tool-target');
+      target.append(node('span', 'sr-only', 'runs'), node('code', '', tool.name));
+      name.append(target);
+    }
+    item.append(name);
+    if (tool.summary) item.append(node('span', 'role-tool-summary', tool.summary));
+    list.append(item);
+  }
+  return list;
 }
 
 function parameterRow(role, name, parameter) {
