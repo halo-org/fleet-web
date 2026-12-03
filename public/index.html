@@ -44,39 +44,38 @@
         ></a>
       </header>
       <nav id="agent-lists" class="agent-lists" aria-label="Agents">
-        <section id="pinned" class="agent-section" aria-labelledby="pinned-heading" hidden>
+        <div id="view-heading" class="view-heading" hidden>
+          <h2 id="view-name"></h2>
+          <button
+            id="view-close"
+            type="button"
+            class="icon-button"
+            aria-label="Back to ready agents"
+            title="Back to ready agents"
+            data-icon="close"
+          ></button>
+        </div>
+        <section id="pinned" class="pinned" aria-labelledby="pinned-heading" hidden>
           <h2 id="pinned-heading" class="sr-only">Pinned</h2>
           <div id="list-pinned" class="agent-list"></div>
         </section>
-        <div id="list-pending" class="agent-list agent-section" role="group" aria-label="Ready"></div>
-        <div class="agent-shelf">
-          <details class="agent-section" data-section="busy">
-            <summary class="section-heading">
-              <span class="heading-label"
-                >Working<span data-icon="chevron" class="section-chevron"></span></span
-              ><span id="count-busy" class="count">0</span>
-            </summary>
-            <div id="list-busy" class="agent-list"></div>
-          </details>
-          <details class="agent-section" data-section="snoozed">
-            <summary class="section-heading">
-              <span class="heading-label"
-                >Snoozed<span data-icon="chevron" class="section-chevron"></span></span
-              ><span id="count-snoozed" class="count">0</span>
-            </summary>
-            <div id="list-snoozed" class="agent-list"></div>
-          </details>
-          <details class="agent-section" data-section="settled">
-            <summary class="section-heading">
-              <span class="heading-label"
-                >Settled<span data-icon="chevron" class="section-chevron"></span
-              ></span>
-            </summary>
-            <div id="list-settled" class="agent-list"></div>
-            <button id="more-settled" class="load-more" hidden>Load more</button>
-          </details>
-        </div>
+        <div id="list-pending" class="agent-list" role="group" aria-label="Ready"></div>
+        <div id="list-busy" class="agent-list" role="group" aria-label="Working" hidden></div>
+        <div id="list-snoozed" class="agent-list" role="group" aria-label="Snoozed" hidden></div>
+        <div id="list-settled" class="agent-list" role="group" aria-label="Settled" hidden></div>
+        <button id="more-settled" class="load-more" hidden>Load more</button>
       </nav>
+      <div id="agent-shelf" class="agent-shelf" role="group" aria-label="Agents out of the way">
+        <button type="button" class="shelf-row" data-view="busy" aria-pressed="false">
+          Working<span id="count-busy" class="count">0</span>
+        </button>
+        <button type="button" class="shelf-row" data-view="snoozed" aria-pressed="false">
+          Snoozed<span id="count-snoozed" class="count">0</span>
+        </button>
+        <button type="button" class="shelf-row" data-view="settled" aria-pressed="false">
+          Settled
+        </button>
+      </div>
       <footer class="sidebar-footer">
         <button
           id="settings"

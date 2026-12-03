@@ -201,7 +201,6 @@ svg {
 .status-button,
 .agent-row,
 .load-more,
-.section-heading,
 .role-selection,
 .role-option,
 .role-entry,
@@ -363,10 +362,8 @@ textarea::placeholder {
   color: var(--faint);
   opacity: 1;
 }
-/* The agents scroll as one list, with each section's heading held at the top while it passes. */
+/* One list at a time: the agents ready for the reader, or a group chosen at the sidebar's foot. */
 .agent-lists {
-  display: flex;
-  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow-x: hidden;
@@ -375,33 +372,60 @@ textarea::placeholder {
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
   /* Rows brought into view by focus stop below the heading held at the top. */
-  scroll-padding-top: 34px;
-  padding: 0 10px 0 calc(10px + var(--safe-left));
+  scroll-padding-top: 38px;
+  padding: 2px 10px 12px calc(10px + var(--safe-left));
 }
-.agent-section {
-  display: block;
-  flex-shrink: 0;
-  margin-top: 14px;
+/* Pins and the agents waiting for the reader need no headings. A line sets them apart. */
+.pinned:not([hidden]) + .agent-list {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.agent-lists .load-more {
+  margin: 0;
+  padding: 0 10px;
+  min-height: 32px;
+  width: 100%;
+  text-align: left;
+}
+.view-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 34px;
+  margin: 0 -4px 2px 0;
+  padding-left: 10px;
+  background: var(--sidebar);
+}
+.view-heading h2 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.view-heading .icon-button {
+  width: 30px;
+  height: 30px;
+}
+.view-heading svg {
+  width: 13px;
+  height: 13px;
 }
 /*
- * Agents that need nothing from the reader wait in closed sections after the list. While all
- * are closed their headings stay at the foot of the sidebar. An open one takes its place at
- * the end of the list, so the sidebar still scrolls as one.
+ * Agents that need nothing from the reader wait behind these rows. Choosing one lists its
+ * agents above in place of the ready ones, so the rows themselves never move.
  */
 .agent-shelf {
   position: relative;
   flex-shrink: 0;
-  margin-top: auto;
-  padding: 14px 0 8px;
+  display: grid;
+  gap: 1px;
+  padding: 4px 10px 8px calc(10px + var(--safe-left));
 }
-.agent-shelf:not(:has(details[open])) {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  padding-top: 4px;
-  background: var(--sidebar);
-}
-.agent-shelf:not(:has(details[open]))::before {
+.agent-shelf::before {
   content: '';
   position: absolute;
   inset: auto 0 100%;
@@ -409,75 +433,33 @@ textarea::placeholder {
   background: linear-gradient(to top, var(--sidebar), transparent);
   pointer-events: none;
 }
-.agent-shelf .agent-section {
-  margin-top: 0;
-}
-.agent-shelf .agent-section[open] {
-  margin-bottom: 10px;
-}
-.agent-section:first-child,
-.agent-section[hidden]:first-child + .agent-section {
-  margin-top: 2px;
-}
-/* Pins and the agents waiting for the reader need no headings. A line sets them apart. */
-#pinned:not([hidden]) + .agent-list {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-}
-.agent-section .load-more {
-  margin: 0;
-  padding: 0 10px;
-  min-height: 32px;
-  width: 100%;
-  text-align: left;
-}
-.section-heading {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+.shelf-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
   min-height: 28px;
   padding: 0 10px;
-  margin: 0;
-  background: var(--sidebar);
+  border-radius: var(--radius);
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
-  list-style: none;
-  user-select: none;
-}
-summary.section-heading {
-  cursor: pointer;
+  text-align: left;
   outline-offset: -2px;
-}
-summary.section-heading:active {
-  color: var(--text);
+  transition:
+    background-color 0.2s,
+    color var(--quick);
 }
 @media (hover: hover) {
-  summary.section-heading:hover {
+  .shelf-row:hover {
+    background: var(--hover);
     color: var(--text);
   }
 }
-summary::-webkit-details-marker {
-  display: none;
-}
-.heading-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.section-chevron svg {
-  width: 10px;
-  height: 10px;
-}
-.section-chevron {
-  transition: transform var(--quick) var(--ease-out);
-}
-details[open] .section-chevron {
-  transform: rotate(90deg);
+.shelf-row:active,
+.shelf-row[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--text);
+  transition-duration: 0s;
 }
 .count {
   font-variant-numeric: tabular-nums;
@@ -2531,8 +2513,11 @@ label.settings-row {
   .agent-row {
     padding: 10px;
   }
-  .section-heading {
-    min-height: 34px;
+  .shelf-row {
+    min-height: 38px;
+    font-size: 14px;
+  }
+  .view-heading h2 {
     font-size: 13px;
   }
   .conversation {
@@ -2604,20 +2589,6 @@ label.settings-row {
   .outline-button {
     min-height: 44px;
     font-size: 15px;
-  }
-}
-/* Short screens, such as a phone on its side, scroll the sidebar as one so nothing is squeezed out. */
-@media (max-height: 560px) {
-  .sidebar {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: var(--line) transparent;
-  }
-  .agent-lists {
-    display: block;
-    flex: none;
-    overflow: visible;
   }
 }
 .attachments {
