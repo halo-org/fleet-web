@@ -9,6 +9,8 @@ import { dismissNotifications, enableNotifications } from './notifications.js';
 import { request, prepareWrite, write, subscribe, newId } from './api.js';
 import { AgentList, Conversation, compare, minimum } from './state.js';
 import { RolePicker } from './roles.js';
+import { closeProviders, openProviders } from './connections.js';
+import { providerRoute } from './providers.js';
 import { RoleEdit } from './role-editor.js';
 import { providerTools } from './role-tools.js';
 import {
@@ -57,6 +59,7 @@ let settledLoading = false;
 let focused = null;
 const bookmarks = new Map();
 let roleView = null;
+let providerPage = null;
 let trace = false;
 let sending = false;
 const interrupting = new Set();
@@ -224,7 +227,9 @@ function renderStatus() {
     (
       container.querySelector('button') ||
       (container.closest('#sidebar') && $('close-sidebar')) ||
-      ($('header-title').hidden ? $('header-roles') : $('header-title'))
+      ($('header-title').hidden
+        ? [$('header-roles'), $('header-providers')].find((link) => !link.hidden)
+        : $('header-title'))
     ).focus({ preventScroll: true });
 }
 
@@ -386,17 +391,25 @@ function renderHeader() {
   $('main').classList.toggle('inspecting', !!parent);
   $('header-title').textContent = focused
     ? title(summary || focused.log.metadata || { id: focused.id, role: 'Agent' })
-    : roleView?.title || 'New agent';
-  document.title = focused || roleView ? `${$('header-title').textContent} · Fleet` : 'Fleet';
+    : roleView?.title || providerPage?.title || 'New agent';
+  document.title =
+    focused || roleView || providerPage ? `${$('header-title').textContent} · Fleet` : 'Fleet';
   $('header-title').title = $('header-title').textContent;
-  $('header-title').hidden = !!roleView && roleView.page !== 'list';
+  $('header-title').hidden = (!!roleView && roleView.page !== 'list') || !!providerPage?.back;
   $('header-roles').hidden = !roleView || roleView.page === 'list';
+  $('header-providers').hidden = !providerPage?.back;
+  $('edit-provider').hidden = !providerPage?.edit;
+  if (providerPage?.edit) $('edit-provider').href = providerPage.edit;
+  $('upgrade-plugin').hidden = !providerPage?.upgrade;
+  if (providerPage?.upgrade) $('upgrade-plugin').href = providerPage.upgrade;
   $('new-role').hidden = roleView?.page !== 'list';
   $('edit-role').hidden = roleView?.page !== 'role';
   if (roleView?.page === 'role')
     $('edit-role').href = `#roles/${encodeURIComponent(roleView.name)}/edit`;
   if (roleView) $('roles-link').setAttribute('aria-current', 'page');
   else $('roles-link').removeAttribute('aria-current');
+  if (providerPage) $('providers-link').setAttribute('aria-current', 'page');
+  else $('providers-link').removeAttribute('aria-current');
   $('edit-title').hidden = !known || !!parent;
   if (agentDeletion && summary && focused.id === agentDeletion.deletion.id)
     agentDeletion.confirmation.describe(deletionText(isWorking(focused, summary)));
@@ -1180,6 +1193,7 @@ function showView(view) {
   $('welcome').hidden = view !== 'welcome';
   $('conversation').hidden = view !== 'conversation';
   $('roles-view').hidden = view !== 'roles';
+  $('providers-view').hidden = view !== 'providers';
 }
 
 async function openRoles(page, name, from) {
@@ -1391,6 +1405,8 @@ function route() {
   roleView?.controller.abort();
   roleView = null;
   confirmation?.dialog.close();
+  closeProviders();
+  providerPage = null;
   const match = /^#agent\/(\d{1,39})(?:\?(.*))?$/.exec(location.hash);
   if (match) {
     void openAgent(match[1], new URLSearchParams(match[2]).get('call'));
@@ -1405,7 +1421,14 @@ function route() {
   $('composer').placeholder = 'Describe your task…';
   $('jump-latest').hidden = true;
   const roles = /^#roles(?:\/([^/]+)(\/edit)?)?$/.exec(location.hash);
-  if (location.hash === '#new-role') {
+  const providers = providerRoute(location.hash);
+  if (providers) {
+    showView('providers');
+    showError('');
+    scrollArea.scrollTop = 0;
+    providerPage = openProviders($('providers-view'), providers, renderHeader);
+    renderHeader();
+  } else if (location.hash === '#new-role') {
     void openRoles('edit');
   } else if (roles) {
     let name = roles[1];

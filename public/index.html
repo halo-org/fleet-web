@@ -17,7 +17,6 @@
     <link rel="stylesheet" href="/styles.css" />
     <link rel="stylesheet" href="/roles.css" />
     <script type="module" src="/app.js"></script>
-    <script type="module" src="/connections.js"></script>
     <script type="module" src="/session.js"></script>
     <script type="module" src="/pwa.js"></script>
     <link rel="stylesheet" href="/connections.css" />
@@ -89,6 +88,9 @@
           <a id="roles-link" href="#roles" class="sidebar-row"
             ><span data-icon="roles"></span>Roles</a
           >
+          <a id="providers-link" href="#providers" class="sidebar-row"
+            ><span data-icon="plug"></span>Providers</a
+          >
           <button
             id="help"
             type="button"
@@ -114,6 +116,9 @@
           <a id="header-roles" href="#roles" class="header-back" hidden
             ><span data-icon="chevron"></span>Roles</a
           >
+          <a id="header-providers" href="#providers" class="header-back" hidden
+            ><span data-icon="chevron"></span>Providers</a
+          >
           <a id="header-parent" class="header-back" hidden
             ><span data-icon="chevron"></span><span id="header-parent-name"></span
           ></a>
@@ -136,6 +141,12 @@
           >
           <a id="edit-role" class="text-button" hidden
             ><span data-icon="edit"></span><span>Edit</span></a
+          >
+          <a id="edit-provider" class="text-button" hidden
+            ><span data-icon="edit"></span><span>Edit</span></a
+          >
+          <a id="upgrade-plugin" class="text-button" hidden
+            ><span data-icon="refresh"></span><span>Upgrade</span></a
           >
           <button id="trace" class="text-button" aria-pressed="false" title="Trace" hidden>
             <span data-icon="code"></span><span class="trace-label">Trace</span>
@@ -234,6 +245,12 @@
           <div id="conversation-empty" class="conversation-empty" hidden>No messages yet</div>
         </section>
         <section id="roles-view" class="roles-view" aria-label="Roles" hidden></section>
+        <section
+          id="providers-view"
+          class="roles-view providers-view"
+          aria-label="Providers"
+          hidden
+        ></section>
       </div>
       <div class="composer-dock">
         <button

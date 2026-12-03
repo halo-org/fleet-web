@@ -1,4 +1,5 @@
 import { request } from './api.js';
+import { signInChoices } from './sign-in.js';
 
 const flags = {
   blobs: 'Read and create attachments',
@@ -16,6 +17,83 @@ export const readable = (provider) => provider.plugin !== undefined;
 /** Whether a readable provider uses the plugin. */
 export function pluginInUse(name, providers) {
   return providers.some((provider) => readable(provider) && provider.plugin === name);
+}
+
+const routes = [
+  [/^#providers$/, () => ({ page: 'list' })],
+  [/^#providers\/([^/]+)$/, (name) => ({ page: 'provider', name })],
+  [/^#providers\/([^/]+)\/edit$/, (name) => ({ page: 'edit', name })],
+  [/^#new-provider(?:\/([^/]+))?$/, (plugin) => ({ page: 'new', plugin })],
+  [/^#plugins\/([^/]+)$/, (name) => ({ page: 'plugin', name })],
+  [/^#plugins\/([^/]+)\/upgrade$/, (name) => ({ page: 'upgrade', name })],
+  [/^#new-plugin$/, () => ({ page: 'install' })],
+];
+
+/** The providers page a location hash names, or null for other pages. */
+export function providerRoute(hash) {
+  for (const [pattern, page] of routes) {
+    const match = pattern.exec(hash);
+    if (!match) continue;
+    try {
+      return page(match[1] && decodeURIComponent(match[1]));
+    } catch {
+      return page(match[1]);
+    }
+  }
+  return null;
+}
+
+/**
+ * Providers grouped by the plugin they use, each group with the plugin's entries in `plugins`.
+ * Groups with providers come first, then unused plugins, each by name. A bundled plugin shadowing
+ * an installed one of the same name comes first in its group. Providers Fleet could not read have
+ * no plugin and form the last group, named null.
+ */
+export function providerGroups(providers, plugins = []) {
+  const groups = new Map();
+  const group = (name) => {
+    if (!groups.has(name)) groups.set(name, { name, plugins: [], providers: [] });
+    return groups.get(name);
+  };
+  for (const plugin of plugins) group(plugin.name).plugins.push(plugin);
+  for (const provider of providers)
+    group(readable(provider) ? provider.plugin : null).providers.push(provider);
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  const all = [...groups.values()];
+  for (const entry of all) {
+    entry.providers.sort(byName);
+    entry.plugins.sort(
+      (a, b) => (a.source === 'bundled' ? 0 : 1) - (b.source === 'bundled' ? 0 : 1),
+    );
+  }
+  const named = all.filter((entry) => entry.name !== null);
+  return [
+    ...named.filter((entry) => entry.providers.length).sort(byName),
+    ...named.filter((entry) => !entry.providers.length).sort(byName),
+    ...all.filter((entry) => entry.name === null),
+  ];
+}
+
+/**
+ * A short line on a provider's state, and what kind of attention it needs: `failed` when it did not
+ * load, `sign-in` when a connection can be signed in or asked for more access, and otherwise none.
+ */
+export function providerStatus(provider, connections) {
+  if (provider.status === 'failed') return { text: 'Failed to load', attention: 'failed' };
+  const own = connections.filter((connection) => connection.provider === provider.name);
+  const named = (connection, text) => (own.length > 1 ? `${connection.title}: ${text}` : text);
+  for (const connection of own) {
+    if (connection.connected && connection.requested_scopes?.length)
+      return { text: named(connection, 'Asks for more access'), attention: 'sign-in' };
+    if (!connection.connected && signInChoices(connection).methods.length)
+      return { text: named(connection, 'Not signed in'), attention: 'sign-in' };
+  }
+  const connected = own.filter((connection) => connection.connected);
+  if (connected.length > 1) return { text: `${connected.length} connected` };
+  if (connected.length)
+    return { text: connected[0].email ? `Signed in as ${connected[0].email}` : 'Connected' };
+  if (own.length) return { text: named(own[0], 'Not connected') };
+  return { text: '' };
 }
 
 /** Plain phrases for a provider's capabilities or a plugin's requirements, one per grant. */
