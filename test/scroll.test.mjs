@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { followPosition, switchedPosition } from '../public/scroll.js';
+import { followPosition, glideTop, switchedPosition } from '../public/scroll.js';
 
 const view = { scrollTop: 1000, scrollHeight: 1800, clientHeight: 800 };
 
@@ -69,4 +69,33 @@ test('switching back without scrolling returns to the exact position', () => {
   const here = { cursor: '40', offset: 0 };
   assert.equal(switchedPosition(here, saved, true), saved);
   assert.deepEqual(switchedPosition(here, saved, false), here);
+});
+
+test('a glide eases out and arrives when its time is up', () => {
+  const tops = [0, 40, 80, 120, 160, 200, 240, 280, 320, 400].map((time) =>
+    glideTop(0, 2000, time),
+  );
+  assert.equal(tops[0], 0);
+  assert.equal(tops.at(-2), 2000);
+  assert.equal(tops.at(-1), 2000);
+  const steps = tops.slice(1, -1).map((top, index) => top - tops[index]);
+  assert.ok(steps.every((step, index) => index === 0 || step <= steps[index - 1]));
+  assert.ok(tops[1] > 2000 * 0.3, `the first frames cover ground, at ${tops[1]}`);
+});
+
+test('a glide reaches a target that keeps moving', () => {
+  let end = 1000;
+  let top = 0;
+  for (let time = 0; time <= 320; time += 16) {
+    end += 40;
+    top = glideTop(0, end, time);
+    assert.ok(top <= end);
+  }
+  assert.equal(top, end);
+});
+
+test('a glide does not move before it starts', () => {
+  assert.equal(glideTop(500, 2000, -8), 500);
+  assert.equal(glideTop(500, 2000, 0), 500);
+  assert.equal(glideTop(2000, 500, 160) > 500, true);
 });
