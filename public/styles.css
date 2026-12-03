@@ -2136,8 +2136,7 @@ dialog[open]::backdrop {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 /* A dialog's one field is what it is for, so it is a little larger. */
-.dialog-content input,
-.dialog-content textarea {
+.dialog-content :is(input:not([type='checkbox']), textarea) {
   min-height: 34px;
   margin: 5px 0 14px;
   padding: 6px 11px;
@@ -2232,17 +2231,8 @@ label.settings-row {
   font-size: 12px;
   color: var(--muted);
 }
-.dialog-content .settings-row input {
+.settings-row .parameter-toggle {
   flex: none;
-  width: 32px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: var(--selected);
-}
-.dialog-content .settings-row input:checked {
-  background: var(--accent);
 }
 .dialog-content .dialog-note,
 .dialog-content .settings-note {
