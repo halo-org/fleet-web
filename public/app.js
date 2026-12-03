@@ -83,7 +83,10 @@ let eventsChanged = false;
 let pendingWrite = readLocal('pending-write', null);
 // The docked sidebar stays hidden across visits. The drawer on small screens always starts closed.
 let sidebarCollapsed = readLocal('sidebar-collapsed', false);
-const openSections = readLocal('sections', {});
+// Which agents the sidebar lists: those ready for the reader, or one of the groups kept out of
+// the way at its foot. It starts with the ready ones on every visit.
+let sidebarView = 'pending';
+const views = { busy: 'Working', snoozed: 'Snoozed', settled: 'Settled' };
 const drafts = readLocal('drafts', {});
 const roleDrafts = Object.assign(Object.create(null), readLocal('role-drafts', {}));
 const inboxMenu = enableMenu({
@@ -308,28 +311,48 @@ function renderSidebar() {
   const stalled = stalledRoots(list.agents.values(), focused?.stallShown ? focusedRoot() : null);
   const active = document.activeElement?.closest('.agent-row');
   const pinned = list.pinned();
-  $('pinned').hidden = !pinned.length;
+  $('pinned').hidden = !pinned.length || sidebarView !== 'pending';
   renderAgentList($('list-pinned'), pinned, focused?.id, title, roleTitle, stalled);
   for (const inbox of ['pending', 'busy', 'snoozed', 'settled']) {
     const agents = list.section(inbox, stalled);
-    const empty = inbox === 'pending' && none ? 'No agents yet' : '';
+    const empty =
+      inbox === 'pending'
+        ? none && 'No agents yet'
+        : inbox === 'settled' && settledLoading
+          ? 'Loading…'
+          : `No ${views[inbox].toLowerCase()} agents`;
     renderAgentList($(`list-${inbox}`), agents, focused?.id, title, roleTitle, stalled, empty);
+    $(`list-${inbox}`).hidden = inbox !== sidebarView;
     if (inbox === 'busy' || inbox === 'snoozed') $(`count-${inbox}`).textContent = agents.length;
   }
-  // A row that moved to another list takes focus with it, or to its section when that is closed.
+  $('view-heading').hidden = sidebarView === 'pending';
+  $('view-name').textContent = views[sidebarView] || '';
+  for (const button of $('agent-shelf').children)
+    button.setAttribute('aria-pressed', String(button.dataset.view === sidebarView));
+  // A row that moved to a list that is not showing takes focus to the way to that list.
   if (active && !active.isConnected) {
     const row = $('agent-lists').querySelector(`.agent-row[data-id="${active.dataset.id}"]`);
-    const closed = row?.closest('details:not([open])');
-    (closed ? closed.querySelector('summary') : row)?.focus({ preventScroll: true });
+    const away = row?.closest('[hidden]');
+    const way = $('agent-shelf').querySelector(`[data-view="${row?.parentElement.id.slice(5)}"]`);
+    (away ? way || $('view-close') : row)?.focus({ preventScroll: true });
   }
   document.body.classList.toggle('agents-stalled', stalled.size > 0);
   $('open-sidebar').setAttribute(
     'aria-label',
     stalled.size ? `Open sidebar, ${stalled.size} stalled` : 'Open sidebar',
   );
-  $('more-settled').hidden = !settledNext;
+  $('more-settled').hidden = !settledNext || sidebarView !== 'settled';
   $('more-settled').disabled = settledLoading;
   renderHeader();
+}
+
+/** Lists the ready agents, or one of the groups at the foot of the sidebar in their place. */
+function showAgents(view) {
+  sidebarView = view;
+  $('agent-lists').scrollTop = 0;
+  // Showing the list loads its first page. Only Load more asks for the next.
+  if (view === 'settled' && !settledLoaded) void loadSettled();
+  renderSidebar();
 }
 
 /** Renaming needs only the agent itself. Its other actions wait for its place in the list. */
@@ -828,7 +851,7 @@ async function connectList(resume = true) {
       renderSidebar();
       next = page.data.next;
     }
-    if (document.querySelector('[data-section=settled]').open) void loadSettled();
+    if (sidebarView === 'settled') void loadSettled();
   } catch (error) {
     if (controller.signal.aborted) return;
     listStatus = 'offline';
@@ -2049,17 +2072,14 @@ $('retry-subagents').onclick = () => {
   if (focused) void loadChildren(focused);
 };
 $('more-settled').onclick = loadSettled;
-for (const section of document.querySelectorAll('details[data-section]')) {
-  section.open = !!openSections[section.dataset.section];
-  section.addEventListener('toggle', () => {
-    if (openSections[section.dataset.section] === section.open) return;
-    openSections[section.dataset.section] = section.open;
-    saveLocal('sections', openSections);
-    // An opened section leaves the foot of the sidebar for the end of the list.
-    if (section.open) section.scrollIntoView({ block: 'nearest' });
-    if (section.open && section.dataset.section === 'settled') void loadSettled();
-  });
-}
+for (const button of $('agent-shelf').children)
+  button.onclick = () =>
+    showAgents(button.dataset.view === sidebarView ? 'pending' : button.dataset.view);
+$('view-close').onclick = () => {
+  const from = $('agent-shelf').querySelector(`[data-view="${sidebarView}"]`);
+  showAgents('pending');
+  from.focus({ preventScroll: true });
+};
 $('background').addEventListener('click', showCall);
 $('trace').onclick = toggleTrace;
 // Opening a row's details is reading, so new activity stops pulling the view to the end.
