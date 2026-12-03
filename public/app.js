@@ -1,5 +1,5 @@
 import { Attachments } from './attachments.js';
-import { Resume, findStalled, isStalled, stallNotice } from './stalled.js';
+import { Resume, findStalled, isStalled, stallNotice, stalledRoots } from './stalled.js';
 import { composerAction } from './composer.js';
 import { Connectivity } from './connectivity.js';
 import { AgentDeletion, deletionError, deletionText } from './deletion.js';
@@ -20,7 +20,7 @@ import {
 import { distanceFromEnd, followPosition, switchedPosition } from './scroll.js';
 import { enableSidebarSwipe } from './sidebar.js';
 import { TitleEdit, agentTitle, initialTitle, newestMetadata } from './titles.js';
-import { backgroundCalls, traceRows } from './trace.js';
+import { backgroundCalls, toolLabel, traceRows } from './trace.js';
 import { renderTrace } from './trace-render.js';
 import { renderBackground } from './background.js';
 import {
@@ -270,17 +270,45 @@ function updateConnection() {
   renderStatus();
 }
 
+/** The root agent of the open view, once its chain of parents is known. */
+function focusedRoot() {
+  if (focused.root) return focused.root;
+  let id = focused.id;
+  let parent = focused.log.metadata?.parent || list.agents.get(id)?.parent;
+  const seen = new Set([id]);
+  while (parent) {
+    id = parent.agent;
+    if (seen.has(id) || !list.agents.get(id)) return null;
+    seen.add(id);
+    parent = list.agents.get(id).parent;
+  }
+  return (focused.root = id);
+}
+
 function renderSidebar() {
   const none = !list.agents.values().some((agent) => !agent.parent);
+  const stalled = stalledRoots(list.agents.values(), focused?.stallShown ? focusedRoot() : null);
+  const active = document.activeElement?.closest('.agent-row');
   const pinned = list.pinned();
   $('pinned').hidden = !pinned.length;
-  renderAgentList($('list-pinned'), pinned, focused?.id, title, roleTitle);
+  renderAgentList($('list-pinned'), pinned, focused?.id, title, roleTitle, stalled);
   for (const inbox of ['pending', 'busy', 'snoozed', 'settled']) {
-    const agents = list.section(inbox);
+    const agents = list.section(inbox, stalled);
     const empty = inbox === 'pending' && none ? 'No agents yet' : '';
-    renderAgentList($(`list-${inbox}`), agents, focused?.id, title, roleTitle, empty);
+    renderAgentList($(`list-${inbox}`), agents, focused?.id, title, roleTitle, stalled, empty);
     if (inbox === 'busy' || inbox === 'snoozed') $(`count-${inbox}`).textContent = agents.length;
   }
+  // A row that moved to another list takes focus with it, or to its section when that is closed.
+  if (active && !active.isConnected) {
+    const row = $('agent-lists').querySelector(`.agent-row[data-id="${active.dataset.id}"]`);
+    const closed = row?.closest('details:not([open])');
+    (closed ? closed.querySelector('summary') : row)?.focus({ preventScroll: true });
+  }
+  document.body.classList.toggle('agents-stalled', stalled.size > 0);
+  $('open-sidebar').setAttribute(
+    'aria-label',
+    stalled.size ? `Open sidebar, ${stalled.size} stalled` : 'Open sidebar',
+  );
   $('more-settled').hidden = !settledNext;
   $('more-settled').disabled = settledLoading;
   renderHeader();
@@ -662,12 +690,17 @@ function scheduleRender(updateEvents = true) {
       : compacting
         ? 'Compacting context…'
         : trace && tools.length
-          ? `Running ${tools.length === 1 ? tools[0].tool : `${tools.length} tools`}…`
+          ? `Running ${tools.length === 1 ? toolLabel(tools[0]) : `${tools.length} tools`}…`
           : 'Working…';
     // A stalled agent isn't working; the notice takes the indicator's place.
     const stall = stallState(focused);
     if (stall.notice) $('working-indicator').hidden = true;
     renderStall(focused, stall);
+    // The sidebar keeps the agent marked for as long as the notice holds through a retry.
+    if (!!focused.stallShown !== !!stall.notice) {
+      focused.stallShown = !!stall.notice;
+      renderSidebar();
+    }
     const background = renderBackgroundCalls(focused);
     // Chat only hints that work continues after the turn, without saying what it is.
     $('background-hint').hidden = trace || !!working || !background.length;

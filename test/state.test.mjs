@@ -46,6 +46,34 @@ test('pinned agents leave their section in pin order until snoozed', () => {
   assert.deepEqual(list.section('snoozed').map((agent) => agent.id), ['4']);
 });
 
+test('stalled roots lead the chats from any section, and pins keep their place', () => {
+  const list = new AgentList();
+  const agent = (id, inbox, since, changes = {}) => ({
+    ...summary('10', inbox),
+    id,
+    since,
+    position: `${inbox}:${since}:${id}`,
+    ...changes,
+  });
+  list.page({
+    agents: [
+      agent('1', 'pending', 50),
+      agent('2', 'busy', 30),
+      agent('3', 'snoozed', 40),
+      agent('4', 'settled', 20),
+      agent('5', 'busy', 60, { pinned: 1 }),
+      agent('6', 'busy', 70),
+    ],
+  });
+  const stalled = new Set(['2', '3', '4', '5']);
+
+  assert.deepEqual(list.pinned().map((agent) => agent.id), ['5']);
+  assert.deepEqual(list.section('pending', stalled).map((agent) => agent.id), ['3', '2', '4', '1']);
+  assert.deepEqual(list.section('busy', stalled).map((agent) => agent.id), ['6']);
+  assert.deepEqual(list.section('snoozed', stalled), []);
+  assert.deepEqual(list.section('settled', stalled), []);
+});
+
 test('snapshots reject replayed messages, including ones absent from the snapshot', () => {
   const log = new Conversation();
   log.messages.snapshot([], '10');

@@ -254,10 +254,12 @@ svg {
   display: flex;
   flex-direction: column;
 }
-.update-available #open-sidebar {
+.update-available #open-sidebar,
+.agents-stalled #open-sidebar {
   position: relative;
 }
-.update-available #open-sidebar::after {
+.update-available #open-sidebar::after,
+.agents-stalled #open-sidebar::after {
   content: '';
   position: absolute;
   top: 8px;
@@ -266,6 +268,9 @@ svg {
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
+}
+.agents-stalled #open-sidebar::after {
+  background: var(--danger);
 }
 .sidebar-header {
   display: flex;
@@ -455,6 +460,10 @@ details[open] .section-chevron {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* Every state keeps the room of the unread ring, so the label stays put as states change. */
+.agent-meta .state-dot {
+  margin: 0 3px;
 }
 .agent-meta svg {
   width: 11px;
@@ -1240,6 +1249,10 @@ summary.trace-line:active,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.trace-row[open] > .trace-line .trace-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .trace-row[data-kind='input'] .trace-symbol {
   color: var(--accent-text);
 }
@@ -1411,6 +1424,15 @@ summary.trace-line:active,
   color: var(--muted);
   font-size: 11px;
   padding: 10px 0 20px;
+}
+.working-indicator > :last-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.working-indicator .spinner {
+  flex-shrink: 0;
 }
 /* Status lines fade in, so one that only shows between two steps does not blink. */
 .working-indicator,

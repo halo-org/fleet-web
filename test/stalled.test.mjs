@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Resume, findStalled, stallNotice, stallReason, stallStatus } from '../public/stalled.js';
+import {
+  Resume,
+  findStalled,
+  stallNotice,
+  stallReason,
+  stallStatus,
+  stalledRoots,
+} from '../public/stalled.js';
+import { AgentList } from '../public/state.js';
 
 const toolNotFound = {
   kind: 'tool_not_found',
@@ -21,6 +29,39 @@ test('formats known stall reasons from their kind and names', () => {
   assert.equal(
     stallReason({ kind: 'invalid_tool_parameters', role: 'writer' }),
     'Role “writer” can’t apply the agent’s parameters to its tools.',
+  );
+  assert.equal(
+    stallReason({ kind: 'tools_error', role: 'triage' }),
+    'Role “triage” can’t load its tools and toolkits until a connection or settings are fixed.',
+  );
+});
+
+test('toolkit stalls name the toolkit', () => {
+  assert.equal(
+    stallReason({
+      kind: 'toolkit_not_found',
+      role: 'broken',
+      alias: 'linear',
+      toolkit: 'linear:default',
+    }),
+    'Role “broken” uses toolkit “linear:default”, which doesn’t exist.',
+  );
+  assert.equal(
+    stallReason({ kind: 'invalid_toolkit_parameters', role: 'writer' }),
+    'Role “writer” can’t apply the agent’s parameters to its toolkits.',
+  );
+  assert.equal(
+    stallReason({ kind: 'toolkit_error', toolkit: 'linear:default' }),
+    'Toolkit “linear:default” can’t be used until its connection or settings are fixed.',
+  );
+  const unknown = { kind: 'unknown_tool_error', alias: 'create_issue' };
+  assert.equal(
+    stallReason(unknown),
+    'A call to unknown tool “create_issue” can’t be answered until its tool provider is fixed.',
+  );
+  assert.equal(
+    stallReason({ ...unknown, toolkit: 'linear' }),
+    'A call to unknown tool “linear · create_issue” can’t be answered until its tool provider is fixed.',
   );
 });
 
@@ -100,6 +141,64 @@ test('a descent that races with a cleared stall finds nothing', async () => {
   const children = async (id) =>
     id === '1' ? [{ id: '2', stalled: null, stalled_descendants: 0 }] : [];
   assert.equal(await findStalled('1', children), null);
+});
+
+const agent = (id, version, changes = {}) => ({
+  id,
+  version,
+  inbox: 'busy',
+  role: 'test',
+  since: Number(id),
+  position: `busy:${id}:${id}`,
+  stalled: null,
+  stalled_descendants: 0,
+  ...changes,
+});
+
+test('the sidebar marks roots that are stalled or have stalled agents below them', () => {
+  const list = new AgentList();
+  list.page({
+    agents: [
+      agent('1', '10'),
+      agent('2', '10', { stalled: toolNotFound }),
+      agent('3', '10', { inbox: 'settled', stalled_descendants: 2 }),
+      agent('4', '10', { stalled: toolNotFound, parent: { agent: '3', call: 'delegate' } }),
+      agent('5', '10', { inbox: 'snoozed', pinned: 1, stalled_descendants: 1 }),
+    ],
+  });
+  const marked = stalledRoots(list.agents.values());
+  assert.deepEqual([...marked].sort(), ['2', '3', '5']);
+  // The global count is of conversations, not of the stalled agents in them.
+  assert.equal(marked.size, 3);
+});
+
+test('a cleared stall unmarks its root until it stalls again', () => {
+  const list = new AgentList();
+  list.page({ agents: [agent('2', '10', { stalled: toolNotFound })] });
+  list.update({ agents: [agent('2', '11')] }, '11');
+  assert.equal(stalledRoots(list.agents.values()).size, 0);
+  // A page read before the stall cleared doesn't bring it back.
+  list.page({ agents: [agent('2', '10', { stalled: toolNotFound })] });
+  assert.equal(stalledRoots(list.agents.values()).size, 0);
+  list.update({ agents: [agent('2', '12', { stalled_descendants: 1 })] }, '12');
+  assert.deepEqual([...stalledRoots(list.agents.values())], ['2']);
+});
+
+test('the open agent stays marked while its notice holds through a retry', () => {
+  const list = new AgentList();
+  list.page({ agents: [agent('1', '10'), agent('2', '10', { stalled: toolNotFound })] });
+  // Fleet clears the stall to retry; the notice is still in place.
+  list.update({ agents: [agent('2', '11')] }, '11');
+  assert.deepEqual([...stalledRoots(list.agents.values(), '2')], ['2']);
+  // It stalls again without ever leaving, and the count never dropped.
+  list.update({ agents: [agent('2', '12', { stalled: toolNotFound })] }, '12');
+  assert.deepEqual([...stalledRoots(list.agents.values(), '2')], ['2']);
+  // A retry that worked lets the notice go, and the mark with it.
+  list.update({ agents: [agent('2', '13')] }, '13');
+  assert.equal(stalledRoots(list.agents.values(), null).size, 0);
+  // A deleted agent isn't held.
+  list.update({ removed: ['2'] }, '14');
+  assert.equal(stalledRoots(list.agents.values(), '2').size, 0);
 });
 
 const stalled = { title: 'This agent can’t continue.', reason: '' };
