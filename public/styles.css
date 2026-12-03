@@ -103,7 +103,17 @@ body {
   background: var(--bg);
   color: var(--text);
   display: flex;
-  height: 100dvh;
+}
+/*
+ * The app fills the viewport and never scrolls as a page: it is anchored to the viewport's
+ * edges rather than sized with 100dvh. Its own areas scroll inside it.
+ */
+html:has(> .app) {
+  overflow: hidden;
+}
+.app {
+  position: fixed;
+  inset: 0;
   overflow: hidden;
 }
 button,

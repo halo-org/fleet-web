@@ -190,7 +190,7 @@
 }
 /* The sign-in and callback pages: one short column in the middle of the screen. */
 body:has(> .callback) {
-  overflow-y: auto;
+  min-height: 100dvh;
 }
 .callback {
   width: min(360px, 100%);
