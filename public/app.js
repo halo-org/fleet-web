@@ -28,7 +28,13 @@ import {
   renderRoleError,
   renderRoleList,
 } from './role-view.js';
-import { distanceFromEnd, followPosition, switchedPosition } from './scroll.js';
+import {
+  distanceFromEnd,
+  followPosition,
+  glideDuration,
+  glideTop,
+  switchedPosition,
+} from './scroll.js';
 import { enableSheets } from './sheet.js';
 import { enableSidebarSwipe } from './sidebar.js';
 import { TitleEdit, agentTitle, initialTitle, newestMetadata } from './titles.js';
@@ -56,6 +62,8 @@ let seekingEnd = false;
 let lastScrollTop = 0;
 // Where the view was last placed for the reader, so that scroll isn't taken as theirs.
 let placedTop = null;
+// A scroll under way toward a place that may still move.
+let gliding = null;
 let list = new AgentList();
 // The last collection revision applied. A rebuilt list resumes from it to learn of deletions.
 let listRevision;
@@ -149,6 +157,46 @@ function newestResponseTop() {
   return Math.round(scrollArea.scrollTop + offset - 16);
 }
 
+const endTop = () => scrollArea.scrollHeight - scrollArea.clientHeight;
+
+function stopGlide() {
+  cancelAnimationFrame(gliding?.frame);
+  gliding = null;
+}
+
+/**
+ * Scrolls to `target()` in a fixed time. The target is asked for on every frame, so the end
+ * of a reply that is still streaming is reached however fast it grows. A glide already under
+ * way takes a new target and keeps its time. Scrolling it did not make, by the reader or by
+ * focus moving, ends it and leaves the view to them.
+ */
+function glideTo(target) {
+  if (reducedMotion.matches) {
+    stopGlide();
+    return scrollArea.scrollTo({ top: target(), behavior: 'instant' });
+  }
+  if (gliding) return void (gliding.target = target);
+  const step = (now) => {
+    if (Math.abs(scrollArea.scrollTop - gliding.top) > 1) {
+      stopGlide();
+      following = seekingEnd = false;
+      return updateJump();
+    }
+    gliding.start ??= now;
+    const done = reducedMotion.matches || now - gliding.start >= glideDuration;
+    const to = gliding.target();
+    scrollArea.scrollTop = done ? to : glideTop(gliding.from, to, now - gliding.start);
+    gliding.top = lastScrollTop = scrollArea.scrollTop;
+    if (done) {
+      stopGlide();
+      return updateJump();
+    }
+    gliding.frame = requestAnimationFrame(step);
+  };
+  const from = scrollArea.scrollTop;
+  gliding = { target, from, top: from, frame: requestAnimationFrame(step) };
+}
+
 /** Keeps new content in view until a response fills the screen, then lets it be read. */
 function keepFollowing() {
   if (!focused || !following) return;
@@ -159,15 +207,17 @@ function keepFollowing() {
     responseTop: seekingEnd ? undefined : newestResponseTop(),
   });
   following = follow;
-  if (Math.abs(top - scrollArea.scrollTop) >= 1)
-    scrollArea.scrollTo({ top, behavior: smooth && !reducedMotion.matches ? 'smooth' : 'instant' });
+  // A large step glides, and a glide under way goes on to wherever following now leads.
+  if (gliding || (smooth && !reducedMotion.matches)) glideTo(follow ? endTop : () => top);
+  else if (Math.abs(top - scrollArea.scrollTop) >= 1)
+    scrollArea.scrollTo({ top, behavior: 'instant' });
   lastScrollTop = scrollArea.scrollTop;
   updateJump();
 }
 
 /** The keyboard and composer resize the view; stay pinned to the end without motion. */
 function keepPinned() {
-  if (!focused || !following) return;
+  if (!focused || !following || gliding) return;
   scrollArea.scrollTo({ top: scrollArea.scrollHeight, behavior: 'instant' });
   lastScrollTop = scrollArea.scrollTop;
   updateJump();
@@ -177,10 +227,11 @@ function toLatest(smooth = false) {
   following = true;
   seekingEnd = true;
   placedTop = null;
-  scrollArea.scrollTo({
-    top: scrollArea.scrollHeight,
-    behavior: smooth && !reducedMotion.matches ? 'smooth' : 'instant',
-  });
+  if (smooth) glideTo(endTop);
+  else {
+    stopGlide();
+    scrollArea.scrollTo({ top: scrollArea.scrollHeight, behavior: 'instant' });
+  }
   lastScrollTop = scrollArea.scrollTop;
   updateJump();
 }
@@ -565,6 +616,7 @@ function showPosition(position) {
 
 /** After placing the view for the reader, who isn't following until they return to the end. */
 function placed() {
+  stopGlide();
   following = seekingEnd = false;
   placedTop = lastScrollTop = scrollArea.scrollTop;
   updateJump();
@@ -1077,6 +1129,7 @@ async function openAgent(id, call) {
     positioned: false,
   };
   focused = view;
+  stopGlide();
   following = false;
   dismissNotifications(id);
   $('jump-latest').hidden = true;
@@ -1219,6 +1272,8 @@ async function loadOlder() {
       view.controller,
     );
     if (focused !== view) return;
+    // Earlier history moves everything below it, so a glide's place is no longer where it was.
+    stopGlide();
     const height = scrollArea.scrollHeight;
     const top = scrollArea.scrollTop;
     const anchor = trace ? traceAnchor() : null;
@@ -1487,6 +1542,7 @@ function route() {
   saveDraft();
   focused?.controller.abort();
   focused = null;
+  stopGlide();
   renderQueue($('queued-messages'), []);
   $('composer').value = drafts.new || '';
   $('composer').placeholder = 'Describe your task…';
@@ -2085,7 +2141,9 @@ $('trace').onclick = toggleTrace;
 // Opening a row's details is reading, so new activity stops pulling the view to the end.
 $('events').addEventListener('click', (event) => {
   const row = event.target.closest('summary')?.parentElement;
-  if (!row?.matches('.trace-row') || row.open || !following) return;
+  if (!row?.matches('.trace-row') || row.open) return;
+  stopGlide();
+  if (!following) return;
   following = seekingEnd = false;
   updateJump();
 });

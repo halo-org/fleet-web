@@ -37,3 +37,15 @@ export function switchedPosition(here, saved, unmoved) {
 export function distanceFromEnd(element) {
   return element.scrollHeight - element.scrollTop - element.clientHeight;
 }
+
+export const glideDuration = 320;
+
+/**
+ * Where a glide from `from` toward `to` is after `elapsed` milliseconds. It eases out and
+ * arrives at `to` when the glide's time is up, wherever `to` has moved by then, so a target
+ * that keeps moving, like the end of a streaming reply, is still reached on time.
+ */
+export function glideTop(from, to, elapsed, duration = glideDuration) {
+  const progress = Math.min(Math.max(elapsed / duration, 0), 1);
+  return from + (to - from) * (1 - (1 - progress) ** 3);
+}
