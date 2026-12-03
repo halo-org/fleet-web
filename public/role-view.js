@@ -1,7 +1,10 @@
 import { node, icon, copyButton, renderConfirmation } from './render.js';
 import { targetPath, targetValue } from './role-targets.js';
 import { lookUpTools } from './role-tools.js';
+import { schemaSummary } from './schema.js';
 import { maxTitleLength } from './titles.js';
+import { renderValue } from './value-view.js';
+import { briefValue, compactText, isBlock } from './values.js';
 
 export function renderRoleList(container, entries) {
   const roles = entries.toSorted((a, b) => (a.title || a.name).localeCompare(b.title || b.name));
@@ -300,7 +303,7 @@ function selectionRow(name, secondary, config = {}, lookUp) {
     [secondary, settings && `${settings} ${settings === 1 ? 'setting' : 'settings'}`]
       .filter(Boolean)
       .join(' · '),
-    [offered, settings && json(config)].filter(Boolean),
+    [offered, settings && renderValue(config)].filter(Boolean),
   );
   if (offered) element.addEventListener('toggle', () => showTools(offered, lookUp), { once: true });
   return element;
@@ -349,11 +352,20 @@ function parameterRow(role, name, parameter) {
   const value = targetValue(role, parameter.target);
   const secondary = node('span', 'role-value');
   secondary.append(node('code', '', targetPath(parameter.target)));
-  if (value !== undefined) secondary.append(` = ${JSON.stringify(value)}`);
+  // A value too long for the row is named here and shown in full when the row is opened.
+  if (value !== undefined)
+    secondary.append(' = ', isBlock(value) ? compactText(briefValue(value), 48) : renderValue(value));
   const details = [];
   if (parameter.title) details.push(field('Name', node('code', '', name)));
   if (parameter.description) details.push(prose(parameter.description));
-  if (parameter.schema) details.push(json(parameter.schema));
+  if (parameter.schema) {
+    // A schema this cannot put in words is shown in full rather than in part.
+    const accepts = schemaSummary(parameter.schema);
+    details.push(
+      accepts === null ? labelled('Schema', renderValue(parameter.schema)) : prose(accepts),
+    );
+  }
+  if (isBlock(value)) details.push(labelled('Value', renderValue(value)));
   return row(node('span', 'role-label', parameter.title || name), secondary, details);
 }
 
@@ -367,10 +379,10 @@ function prose(text) {
   return node('p', 'role-prose', text);
 }
 
-function json(value) {
-  const pre = node('pre', 'role-json', JSON.stringify(value, null, 2));
-  pre.tabIndex = 0;
-  return pre;
+function labelled(label, value) {
+  const element = node('div', 'role-labelled');
+  element.append(node('div', 'role-prose', label), value);
+  return element;
 }
 
 function promptSection(prompt) {

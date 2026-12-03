@@ -1194,6 +1194,116 @@ pre {
   border-top: 1px solid var(--line);
   margin: 22px 0;
 }
+/* Values from tools, roles and providers: names beside short values, longer ones below. */
+.value-record {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 5px 16px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.value-entry {
+  display: contents;
+}
+.value-entry.block {
+  display: block;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.value-record dt {
+  max-width: 24ch;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 19.5px;
+}
+.value-record dd {
+  min-width: 0;
+  margin: 0;
+}
+/* Names and text keep their spaces, and wrap wherever they must. */
+.value-record dt,
+.value-text,
+.value-literal {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.value-entry.block > dd {
+  margin: 3px 0 4px;
+}
+/* Nested names step in behind a rule, so their depth can be seen. */
+.value-entry.block > dd > .value-record {
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+.value-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0 0 0 16px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.value-list > li {
+  min-width: 0;
+}
+.value-list > li::marker {
+  color: var(--faint);
+}
+.value-list > .value-rest {
+  list-style: none;
+}
+.value-items {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  vertical-align: top;
+}
+.value-items > li {
+  min-width: 0;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--hover);
+}
+.value-literal {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.value-empty {
+  color: var(--muted);
+}
+.value-block {
+  max-height: 320px;
+  margin: 0;
+  padding: 9px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius);
+  background: var(--sidebar);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+.value-more {
+  min-height: 28px;
+  margin: 2px 0 0 -8px;
+  font-size: 12px;
+  text-decoration: underline;
+}
+:is(.value-record, .value-list) > [tabindex='-1'] {
+  outline: none;
+}
+.trace-value {
+  min-width: 0;
+  padding: 3px 0;
+  outline: none;
+}
 .message-actions {
   display: flex;
   color: var(--faint);
@@ -2481,7 +2591,9 @@ label.settings-row {
   }
   .working-indicator,
   .background-hint,
-  .stall-notice {
+  .stall-notice,
+  .value-record,
+  .value-list {
     font-size: 14px;
   }
   .dialog-content input,

@@ -1,6 +1,7 @@
 import { node, icon, copyButton, contentText, contentImages, relativeTime } from './render.js';
 import { needsAttention, stallStatus } from './stalled.js';
 import { outputSummary } from './trace.js';
+import { renderValue } from './value-view.js';
 
 const statuses = {
   generating: ['Preparing call', 'clock'],
@@ -66,6 +67,7 @@ function sections(row) {
             : typeof input === 'string'
               ? input || 'Waiting for arguments…'
               : JSON.stringify(input, null, 2),
+        value: input !== null && typeof input === 'object' ? input : undefined,
         copy: !!input,
         note: !input,
       },
@@ -86,6 +88,7 @@ function sections(row) {
           key: 'structured',
           label: 'Structured output',
           text: JSON.stringify(result.structured_content, null, 2),
+          value: result.structured_content,
           copy: true,
         });
     } else if (row.status !== 'generating') {
@@ -247,15 +250,27 @@ function updateDetails(element) {
         updateSection(section);
         section.pre.focus({ preventScroll: true });
       };
+      section.view = node('div', 'trace-value');
+      section.view.tabIndex = -1;
       section.images = node('div');
-      section.append(heading, section.pre, section.more, section.images);
+      section.append(heading, section.pre, section.view, section.more, section.images);
       element.sections.set(value.key, section);
       element.body.insertBefore(section, element.footer);
     }
     section.text = value.text;
     setText(section.label, value.label);
     section.copy.hidden = !value.copy;
-    section.pre.hidden = !value.text;
+    // Arguments and structured output read as named values. Copying still gives their JSON.
+    const structured = value.value !== undefined;
+    // Arguments that finish streaming change from text to values. Focus goes with them.
+    const focused = structured && document.activeElement === section.pre;
+    section.view.hidden = !structured;
+    if (section.view.signature !== (structured ? value.text : '')) {
+      section.view.signature = structured ? value.text : '';
+      section.view.replaceChildren(...(structured ? [renderValue(value.value)] : []));
+    }
+    section.pre.hidden = structured || !value.text;
+    if (focused) section.view.focus({ preventScroll: true });
     section.pre.classList.toggle('trace-prose', !!value.prose && !value.note);
     section.pre.classList.toggle('trace-note', !!value.note);
     section.pre.setAttribute('aria-label', value.label);
@@ -265,7 +280,8 @@ function updateDetails(element) {
       section.images.replaceChildren(...contentImages(images));
       section.images.signature = signature;
     }
-    updateSection(section);
+    if (structured) section.more.hidden = true;
+    else updateSection(section);
   }
   for (const [key, section] of element.sections) {
     if (!keep.has(key)) {

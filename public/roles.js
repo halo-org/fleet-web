@@ -1,7 +1,7 @@
 import { request } from './api.js';
 import { removeClosed } from './motion.js';
 import { node, icon } from './render.js';
-import { valueType } from './schema.js';
+import { choices, valueType } from './schema.js';
 
 export class RolePicker {
   constructor(element, preferred, onChange) {
@@ -228,18 +228,6 @@ function roleText(role) {
   text.append(title);
   if (role.description) text.append(node('span', 'role-description', role.description));
   return text;
-}
-
-function choices(schema) {
-  if (Array.isArray(schema.enum))
-    return schema.enum.map((value) => ({ value, title: String(value) }));
-  if (schema.oneOf?.length && schema.oneOf.every((option) => Object.hasOwn(option, 'const'))) {
-    return schema.oneOf.map((option) => ({
-      value: option.const,
-      title: option.title || String(option.const),
-    }));
-  }
-  return null;
 }
 
 export function parameterField(name, definition, initial, prefix = 'parameter') {

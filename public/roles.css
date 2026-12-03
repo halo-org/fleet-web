@@ -565,7 +565,6 @@ summary.role-line:active,
 .role-details > * + * {
   margin-top: 8px;
 }
-.role-json,
 .role-prompt,
 .role-error pre {
   margin: 0;
@@ -592,6 +591,10 @@ summary.role-line:active,
 .role-field {
   display: flex;
   gap: 8px;
+}
+.role-labelled {
+  display: grid;
+  gap: 4px;
 }
 .role-field > code {
   color: var(--text);
