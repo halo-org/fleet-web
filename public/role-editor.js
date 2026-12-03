@@ -1,4 +1,5 @@
 import { request, prepareWrite, write } from './api.js';
+import { oneLine } from './titles.js';
 
 const fieldKeys = ['name', 'version', 'title', 'description', 'hidden', 'system_prompt'];
 
@@ -33,7 +34,7 @@ export function roleDefinition(fields) {
     throw new Error('Settings must be a JSON object.');
   const field = fieldKeys.find((key) => key in settings);
   if (field) throw new Error(`Remove “${field}” from settings.`);
-  const title = fields.title.trim();
+  const title = oneLine(fields.title);
   const description = fields.description.trim();
   return {
     ...(title && { title }),

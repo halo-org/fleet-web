@@ -1,6 +1,7 @@
 import { node, icon, copyButton, renderConfirmation } from './render.js';
 import { targetPath, targetValue } from './role-targets.js';
 import { lookUpTools } from './role-tools.js';
+import { maxTitleLength } from './titles.js';
 
 export function renderRoleList(container, entries) {
   const roles = entries.toSorted((a, b) => (a.title || a.name).localeCompare(b.title || b.name));
@@ -138,6 +139,8 @@ export function renderRoleEditor(container, edit, actions) {
     controls.name.autocapitalize = 'none';
     controls.name.spellcheck = false;
   }
+  controls.title.maxLength = maxTitleLength;
+  controls.description.maxLength = 2000;
   controls.settings.spellcheck = false;
   for (const [key, control] of Object.entries(controls)) {
     if (!control) continue;

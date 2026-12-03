@@ -34,6 +34,7 @@ test('edits settings as JSON next to the plain fields', () => {
       system_prompt: 'Review changes.\n',
     },
   );
+  assert.equal(roleDefinition({ ...fields, title: ' Code\treviewer ' }).title, 'Code reviewer');
 });
 
 test('rejects settings that are not a JSON object or repeat a field', () => {

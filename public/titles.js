@@ -13,8 +13,14 @@ export function agentTitle(agent, role = agent.role) {
   return agent.title || `${role} · ${agent.id.slice(-6)}`;
 }
 
-export function initialTitle(text) {
-  return [...text.replaceAll(/\s+/g, ' ').trim()].slice(0, 100).join('');
+export const maxTitleLength = 100;
+
+export function oneLine(text) {
+  return text.toWellFormed().replaceAll(/[\s\p{Cc}]+/gu, ' ').trim();
+}
+
+export function initialTitle(text, fallback) {
+  return [...oneLine(text)].slice(0, maxTitleLength).join('').trimEnd() || fallback;
 }
 
 export class TitleEdit {
@@ -31,9 +37,11 @@ export class TitleEdit {
 
   async save() {
     if (this.conflict) throw new Error('Load the current title before saving again.');
-    const title = this.value.trim() || null;
+    const title = oneLine(this.value) || null;
     if (this.operation && this.operation.body.title !== title)
       throw new Error('Retry the unconfirmed edit before changing its title.');
+    if (title && [...title].length > maxTitleLength)
+      throw new Error(`Titles can have at most ${maxTitleLength} characters.`);
     this.operation ||= prepareWrite(
       `/agents/${this.id}/title`,
       { title },

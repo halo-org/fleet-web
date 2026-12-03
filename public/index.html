@@ -350,7 +350,13 @@
           ></button>
         </div>
         <label class="sr-only" for="title-input">Title</label>
-        <input id="title-input" type="text" autocomplete="off" aria-describedby="title-help" />
+        <input
+          id="title-input"
+          type="text"
+          maxlength="100"
+          autocomplete="off"
+          aria-describedby="title-help"
+        />
         <p id="title-help" class="help-note">Leave blank to use the role and agent ID.</p>
         <p id="title-error" class="error-text" role="alert" hidden></p>
         <button id="title-reload" class="text-button" type="button" hidden>

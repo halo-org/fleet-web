@@ -1577,7 +1577,7 @@ async function sendMessage(event) {
           id: agentId,
           role,
           parameters,
-          title: initialTitle(text || 'Image'),
+          title: initialTitle(text, images.length ? 'Image' : 'Message'),
           message,
         });
     pendingWrite = { fingerprint, agentId, operation };
