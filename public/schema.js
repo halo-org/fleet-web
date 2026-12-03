@@ -105,3 +105,81 @@ export function schemaSummary(schema) {
   }
   return `${summary}${valueType(schema).nullable ? ', optional' : ''}${preset}`;
 }
+
+const lineTypes = ['string', 'integer', 'number'];
+// Fields can stand for an object only when every value it may hold has one: it names at least
+// one property and takes no others.
+const isRecord = (schema) =>
+  isObject(schema) &&
+  isObject(schema.properties) &&
+  Object.keys(schema.properties).length > 0 &&
+  schema.additionalProperties === false;
+/** Text that reads back unchanged from a single-line field, or from one line of several. */
+const fitsLine = (text) =>
+  typeof text === 'string' && text !== '' && text === text.trim() && !/[\n\r]/.test(text);
+
+/** Whether a list can be written one item to a line and read back as the same list. */
+function fitsLines(values, type) {
+  return values.every((value) =>
+    type === 'string'
+      ? fitsLine(value)
+      : typeof value === 'number' && (type === 'number' || Number.isInteger(value)),
+  );
+}
+
+/** Whether checking boxes in the order the choices are listed gives back the same list. */
+function fitsOptions(values, items) {
+  const order = choices(items).map((option) => JSON.stringify(option.value));
+  const places = values.map((value) => order.indexOf(JSON.stringify(value)));
+  return places.every((place, index) => place > (places[index - 1] ?? -1));
+}
+
+/**
+ * The control a schema's value is edited with. `value` is the saved value, if any: one the
+ * control could not show faithfully gets the JSON field instead.
+ *
+ * `choice` picks one listed value, `options` any of them, `toggle` is a switch, `text` a single
+ * field, `lines` a list with an item to a line, `group` an object's named fields, `entries` a
+ * list of such objects, `map` such objects by name, and `json` is everything else.
+ */
+export function fieldKind(schema, value) {
+  if (choices(schema)) return 'choice';
+  const { type } = valueType(schema);
+  if (type === 'boolean') return 'toggle';
+  if (lineTypes.includes(type)) return 'text';
+  const saved = value ?? undefined;
+  if (type === 'array') {
+    const items = isObject(schema.items) ? schema.items : {};
+    if (saved !== undefined && !Array.isArray(saved)) return 'json';
+    if (schema.uniqueItems && choices(items)) return fitsOptions(saved || [], items) ? 'options' : 'json';
+    const item = valueType(items);
+    if (lineTypes.includes(item.type) && !item.nullable && !choices(items))
+      return fitsLines(saved || [], item.type) ? 'lines' : 'json';
+    return isRecord(items) && (saved || []).every(isObject) ? 'entries' : 'json';
+  }
+  if (type !== 'object' || (saved !== undefined && !isObject(saved))) return 'json';
+  if (isRecord(schema)) return 'group';
+  const named = Object.entries(saved || {});
+  return !isObject(schema.properties) &&
+    isRecord(schema.additionalProperties) &&
+    named.every(([key, entry]) => fitsLine(key) && isObject(entry))
+    ? 'map'
+    : 'json';
+}
+
+/** The items written in a `lines` field. Blank lines are skipped. */
+export function parseLines(text, type) {
+  const lines = text
+    .split('\n')
+    .map((line, index) => ({ text: line.trim(), number: index + 1 }))
+    .filter((line) => line.text);
+  if (type === 'string') return lines.map((line) => line.text);
+  return lines.map((line) => {
+    const number = Number(line.text);
+    if (!Number.isFinite(number) || (type === 'integer' && !Number.isInteger(number)))
+      throw new Error(
+        `Line ${line.number} is not a ${type === 'integer' ? 'whole number' : 'number'}.`,
+      );
+    return number;
+  });
+}

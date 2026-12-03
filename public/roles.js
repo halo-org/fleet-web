@@ -1,7 +1,8 @@
 import { request } from './api.js';
 import { removeClosed } from './motion.js';
+import { fieldEntries, fieldGroup } from './parameter-groups.js';
 import { node, icon } from './render.js';
-import { choices, valueType } from './schema.js';
+import { choices, fieldKind, parseLines, valueType } from './schema.js';
 
 export class RolePicker {
   constructor(element, preferred, onChange) {
@@ -230,6 +231,11 @@ function roleText(role) {
   return text;
 }
 
+/**
+ * One field of a form, with the control its schema calls for. `definition` has the `schema`
+ * and may have a `title`, `description`, `default` and `required`. A field left as it was
+ * reads as undefined, so only values that were given are sent.
+ */
 export function parameterField(name, definition, initial, prefix = 'parameter') {
   const schema = definition.schema || {};
   const { type, nullable } = valueType(schema);
@@ -241,14 +247,22 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
   const reset = node('button', 'parameter-reset', 'Reset');
   reset.type = 'button';
   reset.setAttribute('aria-label', `Reset ${title}`);
-  heading.append(label, reset);
+  // A field that must be filled says so where Reset appears once it has been.
+  const required = node('span', 'parameter-required', 'Required');
+  heading.append(label, definition.required ? required : '', reset);
   element.append(heading);
   const hasDefault = Object.hasOwn(definition, 'default');
   let changed = Object.hasOwn(initial, name);
   let edited = false;
   const value = changed ? initial[name] : definition.default;
-  const options = choices(schema);
-  const itemOptions = schema.uniqueItems && type === 'array' ? choices(schema.items || {}) : null;
+  // Reset shows the default, so the control has to suit that as well as the saved value.
+  const suited = fieldKind(schema, value);
+  const kind =
+    hasDefault && fieldKind(schema, definition.default) !== suited ? 'json' : suited;
+  const composite = ['group', 'entries', 'map'].includes(kind);
+  const listed = ['lines', 'entries', 'map'].includes(kind);
+  const options = kind === 'choice' ? choices(schema) : null;
+  const id = `${prefix}-${name}`;
   let control;
   let read;
   let set;
@@ -276,7 +290,7 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
       control.value = explicit && index !== -1 ? String(index) : '';
     };
     read = () => (control.value === '' ? undefined : options[Number(control.value)].value);
-  } else if (type === 'boolean') {
+  } else if (kind === 'toggle') {
     control = node('input', 'parameter-toggle');
     control.type = 'checkbox';
     set = (value) => {
@@ -284,7 +298,8 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
       control.indeterminate = value === undefined;
     };
     read = () => control.checked;
-  } else if (itemOptions) {
+  } else if (kind === 'options') {
+    const itemOptions = choices(schema.items);
     control = node('fieldset', 'parameter-options');
     control.append(node('legend', 'sr-only', title));
     const inputs = itemOptions.map((option) => {
@@ -302,8 +317,47 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
       });
     read = () =>
       itemOptions.filter((_, index) => inputs[index].checked).map((option) => option.value);
-  } else if (['string', 'integer', 'number'].includes(type)) {
-    const multiline = type === 'string' && schema.contentMediaType?.startsWith('text/');
+  } else if (kind === 'lines') {
+    control = node('textarea');
+    control.rows = 2;
+    control.spellcheck = false;
+    control.autocapitalize = 'none';
+    control.placeholder = 'One to a line';
+    set = (value) => {
+      control.value = (value ?? []).join('\n');
+    };
+    read = () => parseLines(control.value, valueType(schema.items).type);
+  } else if (kind === 'group') {
+    control = node('fieldset', 'parameter-composite');
+    let group;
+    set = (value) => {
+      group = fieldGroup(schema, value ?? {}, id, parameterField);
+      control.replaceChildren(node('legend', 'sr-only', title), group.element);
+    };
+    read = () => group.read();
+  } else if (composite) {
+    // A list of objects, or objects by name. Both are edited as entries of fields.
+    const named = kind === 'map';
+    const entries = fieldEntries({
+      schema: named ? schema.additionalProperties : schema.items,
+      title,
+      named,
+      prefix: id,
+      field: parameterField,
+    });
+    control = node('fieldset', 'parameter-composite');
+    control.append(node('legend', 'sr-only', title), entries.element);
+    set = (value) =>
+      entries.set(named ? Object.entries(value ?? {}) : (value ?? []).map((item) => ['', item]));
+    read = () => {
+      const pairs = entries.read();
+      return named ? Object.fromEntries(pairs) : pairs.map(([, item]) => item);
+    };
+  } else if (kind === 'text') {
+    // Text saved with line breaks keeps them only in a field that has lines.
+    const lines = [value, definition.default].some((text) => /[\n\r]/.test(String(text ?? '')));
+    const multiline =
+      type === 'string' && (schema.contentMediaType?.startsWith('text/') || lines);
     control = node(multiline ? 'textarea' : 'input');
     if (multiline) control.rows = 3;
     else
@@ -324,7 +378,9 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
     // A schema's own default is what an empty field gets.
     control.placeholder = ['string', 'number'].includes(typeof schema.default)
       ? String(schema.default)
-      : 'Not set';
+      : definition.required
+        ? ''
+        : 'Not set';
     set = (value) => {
       control.value = value ?? '';
     };
@@ -357,24 +413,53 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
     };
   }
 
-  control.id = `${prefix}-${name}`;
-  label.htmlFor = control.id;
+  control.id = id;
+  label.htmlFor = id;
   const hint = node('span', 'parameter-hint');
+  // A fieldset cannot show a browser's message, so its problem is written out.
+  const problem = node('p', 'error-text parameter-problem');
+  problem.setAttribute('role', 'alert');
+  problem.hidden = true;
+  /** Whether the field holds nothing. A group always holds its fields. */
+  const blank = () => {
+    if (kind === 'toggle' || kind === 'options') return !changed;
+    if (kind === 'group') return false;
+    return composite ? !control.querySelector('.parameter-entry') : control.value.trim() === '';
+  };
+  // A required list may be emptied on purpose, but not left as it was found.
+  const missing = () =>
+    !!definition.required && kind !== 'group' && blank() && !(listed && changed);
+  /** What an empty field stands for: nothing given, or a list or object given with nothing in it. */
+  const state = () => {
+    if (missing()) return '';
+    const sent = !changed
+      ? undefined
+      : !edited && Object.hasOwn(initial, name)
+        ? initial[name]
+        : listed && blank()
+          ? kind === 'map'
+            ? {}
+            : []
+          : true;
+    if (sent === undefined || sent === null) {
+      if (options) return '';
+      if (hasDefault && !changed) return 'Role default';
+      return kind === 'toggle' || listed ? 'Not set' : '';
+    }
+    if (!listed || sent === true) return '';
+    return Array.isArray(sent) ? (sent.length ? '' : 'Empty list') : Object.keys(sent).length ? '' : 'Empty';
+  };
   const update = () => {
-    reset.hidden = !changed;
-    hint.textContent =
-      changed || options
-        ? ''
-        : hasDefault
-          ? 'Role default'
-          : type === 'boolean'
-            ? 'Not set'
-            : '';
+    // Reset leaves a value out, which a required one cannot be.
+    reset.hidden = !changed || !!definition.required;
+    required.hidden = !missing();
+    hint.textContent = state();
   };
   const onInput = () => {
     edited = true;
     changed = !(options && control.value === '');
     control.setCustomValidity?.('');
+    problem.hidden = true;
     update();
   };
   control.addEventListener('input', onInput);
@@ -382,8 +467,11 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
   reset.onclick = () => {
     changed = false;
     control.setCustomValidity?.('');
+    problem.hidden = true;
     set(definition.default, false);
     update();
+    // A field inside a group changes its group, as typing in it would.
+    element.dispatchEvent(new Event('change', { bubbles: true }));
   };
   set(value, changed);
   update();
@@ -394,22 +482,37 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
     control.setAttribute('aria-describedby', help.id);
     element.append(help);
   }
-  element.append(hint);
+  element.append(hint, problem);
   return {
     name,
     element,
+    /** Whether nothing has been put in the field, so a saved secret is to be kept. */
+    get empty() {
+      return kind === 'group' ? !edited : blank();
+    },
     read() {
-      if (!changed) return undefined;
-      if (!edited && Object.hasOwn(initial, name)) return initial[name];
+      // A required group is read as it stands, so the fields it requires are asked for.
+      if (!changed && !definition.required) return undefined;
+      const saved = !edited && Object.hasOwn(initial, name);
+      if (saved && !missing()) return initial[name];
       try {
+        if (missing()) throw new Error('Enter a value.');
         if (control.checkValidity && !control.checkValidity())
           throw new Error(control.validationMessage);
         return read();
       } catch (error) {
-        control.setCustomValidity?.(error.message);
-        control.reportValidity?.();
-        control.focus();
-        throw new Error(`${title}: ${error.message}`);
+        // The field at fault reports once. Those around it only add their names.
+        if (!error.reported) {
+          const fieldset = control.matches('fieldset');
+          control.setCustomValidity?.(error.message);
+          if (fieldset) {
+            problem.textContent = error.message;
+            problem.hidden = false;
+          } else control.reportValidity?.();
+          (fieldset ? control.querySelector('input, select, textarea, button') : control)?.focus();
+        }
+        const message = error.placed ? error.message : `${title}: ${error.message}`;
+        throw Object.assign(new Error(message), { reported: true });
       }
     },
   };

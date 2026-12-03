@@ -108,18 +108,19 @@ export function renderProviderForm(container, options) {
         const property = isObject(value) ? value : {};
         const hint = editing && property.writeOnly && 'Leave empty to keep the saved value.';
         const description = [property.description, hint].filter(Boolean).join(' ');
-        return [key, { schema: property, ...(description && { description }) }];
+        const required = Array.isArray(schema.required) && schema.required.includes(key);
+        return [key, { schema: property, required, ...(description && { description }) }];
       });
       for (const key of Object.keys(saved))
         if (!Object.hasOwn(properties, key)) definitions.push([key, {}]);
       configFields = definitions.map(([key, definition]) => {
         const entry = parameterField(key, definition, saved, `${id}-config`);
-        const control = entry.element.querySelector('input:not([type="checkbox"]), textarea');
         const remove = editing && definition.schema?.writeOnly === true && removeOption(entry);
         return {
           ...entry,
+          // A new provider has no saved secret to keep, so its secrets are read like the rest.
           get empty() {
-            return control?.value === '';
+            return editing && entry.empty;
           },
           get removed() {
             return !!remove?.checked;
@@ -168,9 +169,6 @@ export function renderProviderForm(container, options) {
   };
   fields.addEventListener('input', onEdit);
   fields.addEventListener('change', onEdit);
-  config.addEventListener('click', (event) => {
-    if (event.target.closest('.parameter-reset')) invalidate();
-  });
   plugin?.addEventListener('change', renderConfig);
   if (editing || available.length) renderConfig();
   update();
@@ -606,7 +604,6 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
 
 /** A checkbox that disables a secret's field so saving removes the saved value. */
 function removeOption({ element }) {
-  const controls = element.querySelectorAll('input, select, textarea, button');
   const option = node('label', 'parameter-option');
   const input = node('input');
   input.type = 'checkbox';
@@ -615,7 +612,9 @@ function removeOption({ element }) {
     `Remove saved value of ${element.querySelector('label').textContent}`,
   );
   input.onchange = () => {
-    for (const control of controls) control.disabled = input.checked;
+    // The field may have gained controls since it was drawn, so they are found when asked.
+    for (const control of element.querySelectorAll('input, select, textarea, button'))
+      if (control !== input) control.disabled = input.checked;
   };
   option.append(input, node('span', '', 'Remove saved value'));
   element.append(option);
