@@ -133,7 +133,7 @@ function accessList(lines) {
   if (!lines.length) return node('p', 'role-empty', 'No access');
   const list = node('ul', 'access-list');
   for (const line of lines) {
-    const item = node('li', line.risk ? 'help-connection' : '', line.text);
+    const item = node('li', line.risk ? 'caution' : '', line.text);
     if (line.risk) item.append(' (high risk)');
     list.append(item);
   }

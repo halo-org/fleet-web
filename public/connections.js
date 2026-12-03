@@ -1,4 +1,5 @@
 import { request } from './api.js';
+import { enter, removeClosed } from './motion.js';
 import { node, renderConfirmation } from './render.js';
 import { renderRoleError } from './role-view.js';
 import { attemptText, offersPaste, signInChoices, startAuthorization } from './sign-in.js';
@@ -194,7 +195,10 @@ function draw(current) {
     showPluginForm(current, group.plugins[0]);
   } else showPluginForm(current);
   current.onChange();
-  if (first) focusPage(current);
+  if (first) {
+    enter(container);
+    focusPage(current);
+  }
 }
 
 /** Replaces `container`'s content when its data changed, keeping focus on the same control. */
@@ -464,7 +468,7 @@ function confirm(current, key, { title, description, label, busyLabel, action, c
   });
   current.confirmation = confirmation;
   confirmation.dialog.onclose = () => {
-    confirmation.dialog.remove();
+    removeClosed(confirmation.dialog);
     if (page === current) controlFor(current.container, key)?.focus();
   };
 }
@@ -547,14 +551,18 @@ function render(connection) {
   const attempt = attempts.get(connection.id);
   const { note, methods } = signInChoices(connection);
   if (note) card.append(node('p', '', note));
+  // Sign-in methods are equal choices, so they share a row and none stands out.
+  const choices = node('div', 'connection-methods');
   for (const method of methods) {
     if (method.kind === 'oauth') {
       const starting = attempt?.method === method.name && !attempt.url;
-      const signIn = node('button', 'primary-button', starting ? 'Connecting…' : method.title);
+      const signIn = node('button', 'outline-button', starting ? 'Connecting…' : method.title);
+      signIn.type = 'button';
       signIn.disabled = Boolean(attempt);
       signIn.dataset.key = controlKey('sign-in', connection.id, method.name);
       signIn.onclick = () => authorize(connection, method, signIn);
-      card.append(signIn);
+      choices.append(signIn);
+      if (!choices.isConnected) card.append(choices);
     } else if (method.kind === 'api_key') {
       const form = node('form', 'connection-key');
       const key = node('input', '');
@@ -564,7 +572,7 @@ function render(connection) {
       key.required = true;
       key.setAttribute('aria-label', `${connection.title} API key`);
       key.dataset.key = controlKey('api-key', connection.id, method.name);
-      const save = node('button', 'primary-button', method.title);
+      const save = node('button', 'outline-button', method.title);
       save.type = 'submit';
       save.dataset.key = controlKey('save-key', connection.id, method.name);
       save.disabled = submitting.has(save.dataset.key);
@@ -623,7 +631,7 @@ function paste(connection, attempt) {
   address.required = true;
   address.setAttribute('aria-label', `${connection.title} sign-in address`);
   address.dataset.key = controlKey('sign-in-address', connection.id, attempt.id);
-  const finish = node('button', 'primary-button', 'Finish sign-in');
+  const finish = node('button', 'outline-button', 'Finish sign-in');
   finish.type = 'submit';
   finish.dataset.key = controlKey('finish-sign-in', connection.id, attempt.id);
   finish.disabled = submitting.has(finish.dataset.key);

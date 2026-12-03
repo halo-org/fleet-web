@@ -71,7 +71,7 @@ export function renderProviderForm(container, options) {
   const error = errorLine(message);
   const submit = node('button', 'primary-button');
   submit.type = 'submit';
-  form.append(fields, review, error, actions(onCancel, submit));
+  form.append(fields, review, footer(error, submit, onCancel));
   container.replaceChildren(form);
 
   let schema;
@@ -341,7 +341,7 @@ export function renderPluginForm(container, options) {
   const error = errorLine(message);
   const submit = node('button', 'primary-button');
   submit.type = 'submit';
-  form.append(fields, result, error, actions(onCancel, submit));
+  form.append(fields, result, footer(error, submit, onCancel));
   container.replaceChildren(form);
 
   let checked = null;
@@ -626,7 +626,7 @@ function lineList(lines, empty) {
   if (!lines.length) return node('p', '', empty);
   const list = node('ul', 'access-list');
   for (const line of lines) {
-    const item = node('li', line.risk ? 'help-connection' : '', line.text);
+    const item = node('li', line.risk ? 'caution' : '', line.text);
     if (line.risk) item.append(' (high risk)');
     list.append(item);
   }
@@ -672,12 +672,15 @@ function disclosure(summary, children) {
   return details;
 }
 
-function actions(onCancel, submit) {
-  const element = node('div', 'title-actions');
+/** The form's error and actions, kept in view at the end of a long form. */
+function footer(error, submit, onCancel) {
+  const element = node('div', 'form-footer');
+  const buttons = node('div', 'form-actions');
   const cancel = node('button', 'text-button', 'Cancel');
   cancel.type = 'button';
   cancel.onclick = onCancel;
-  element.append(cancel, submit);
+  buttons.append(submit, cancel);
+  element.append(error, buttons);
   return element;
 }
 

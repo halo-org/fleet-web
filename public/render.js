@@ -1,9 +1,11 @@
+import { enter } from './motion.js';
 import { blobUrl } from './uploads.js';
 import { marked } from '/vendor/marked.js';
 import DOMPurify from '/vendor/purify.js';
 
 const paths = {
   plus: '<path d="M12 5v14M5 12h14"/>',
+  compose: '<path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="m9 15 1-4 8.5-8.5a2.1 2.1 0 0 1 3 3L13 14l-4 1Z"/>',
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',
   chevron: '<path d="m9 5 7 7-7 7"/>',
@@ -13,6 +15,7 @@ const paths = {
   conversation:
     '<path d="M20 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-1 1v-9.5A8.5 8.5 0 0 1 20 11.5Z"/><path d="M7 9h9M7 13h6"/>',
   code: '<path d="m7 7-5 5 5 5m10-10 5 5-5 5m-4-13-2 16"/>',
+  activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-3 5-5 3 3-5 5-3Z"/>',
   spark: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -20,12 +23,8 @@ const paths = {
   edit: '<path d="m14 5 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14v6Z"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
-  sliders:
-    '<path d="M4 7h8m4 0h4M4 17h3m4 0h9"/><circle cx="14" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
-  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4m0 3h.01"/>',
-  roles:
-    '<path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8 12 3.5Z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5"/>',
-  plug: '<path d="M9 3v4m6-4v4M6.5 7h11v3.5a5.5 5.5 0 0 1-11 0V7Zm5.5 9v5"/>',
+  settings:
+    '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
   'sign-out': '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4m5-12 4 4-4 4m4-4H9"/>',
   refresh: '<path d="M19.5 9A8 8 0 0 0 5 7.5M4.5 15A8 8 0 0 0 19 16.5M19.5 4v5h-5M4.5 20v-5h5"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>',
@@ -237,28 +236,36 @@ function renderEvent(event) {
   }
 }
 
-export function renderEvents(container, events) {
+/**
+ * With `live`, messages added at the end of a conversation already on screen rise into place.
+ * History, earlier pages and messages that replace what was shown appear at once.
+ */
+export function renderEvents(container, events, live = false) {
   if (container.dataset.view !== 'chat') {
     container.replaceChildren();
     container.dataset.view = 'chat';
   }
   const old = new Map([...container.children].map((element) => [element.dataset.cursor, element]));
   const keep = new Set();
+  const added = [];
   let position = container.firstElementChild;
   for (const event of events) {
     const signature = JSON.stringify(event);
     let element = old.get(event.cursor);
     if (element?.signature !== signature) {
+      const known = !!element;
       element = renderEvent(event);
       if (!element) continue;
       element.signature = signature;
       element.dataset.cursor = event.cursor;
+      if (live && old.size && !known && !position) added.push(element);
     }
     keep.add(element);
     if (element !== position) container.insertBefore(element, position);
     position = element.nextElementSibling;
   }
   for (const element of [...container.children]) if (!keep.has(element)) element.remove();
+  for (const element of added) enter(element);
 }
 
 export function renderPreview(container, preview) {
@@ -289,17 +296,19 @@ function tracePending(label, text) {
  * Steering messages read as sent; they join the turn at its next step. Keyed by ID so existing
  * messages, their images and any selection stay put as others come and go.
  */
-export function renderPending(container, messages, trace) {
+export function renderPending(container, messages, trace, live = false) {
   // Remove consumed messages first, so the ones that remain are not moved.
   const ids = new Set(messages.map((message) => message.id));
   for (const element of [...container.children]) if (!ids.has(element.dataset.id)) element.remove();
   const old = new Map([...container.children].map((element) => [element.dataset.id, element]));
   const keep = new Set();
+  const added = [];
   let position = container.firstElementChild;
   for (const message of messages) {
     const signature = `${trace}:${JSON.stringify(message.content)}`;
     let element = old.get(message.id);
     if (element?.signature !== signature) {
+      if (live && !element) added.push(message.id);
       element = trace
         ? tracePending('Pending', contentText(message.content))
         : userMessage(
@@ -313,7 +322,10 @@ export function renderPending(container, messages, trace) {
     if (element !== position) container.insertBefore(element, position);
     position = element.nextElementSibling;
   }
-  for (const element of [...container.children]) if (!keep.has(element)) element.remove();
+  for (const element of [...container.children]) {
+    if (!keep.has(element)) element.remove();
+    else if (added.includes(element.dataset.id)) enter(element);
+  }
 }
 
 function queuedSummary(content) {
@@ -375,6 +387,10 @@ export function relativeTime(time) {
       : `${Math.floor(minutes / 1440)}d`;
 }
 
+/**
+ * Two lines per agent: its title and when it entered its state, then its state and role, or
+ * what needs noticing. Rows are keyed by ID so focus and hover survive updates.
+ */
 export function renderAgentList(container, agents, activeId, title, roleTitle, stalled, emptyText) {
   const old = new Map(
     [...container.querySelectorAll('.agent-row')].map((element) => [element.dataset.id, element]),
@@ -385,9 +401,10 @@ export function renderAgentList(container, agents, activeId, title, roleTitle, s
   for (const agent of agents) {
     let element = old.get(agent.id);
     const time = agent.inbox === 'snoozed' ? agent.until : agent.since;
+    const name = title(agent);
     const role = roleTitle(agent.role);
     const stall = stalled.has(agent.id);
-    const signature = `${JSON.stringify(agent)}:${title(agent)}:${role}:${relativeTime(time)}:${agent.id === activeId}:${stall}`;
+    const signature = `${JSON.stringify(agent)}:${name}:${role}:${relativeTime(time)}:${agent.id === activeId}:${stall}`;
     if (!element) {
       element = node('a', 'agent-row');
       element.dataset.id = agent.id;
@@ -396,18 +413,16 @@ export function renderAgentList(container, agents, activeId, title, roleTitle, s
     if (element.signature !== signature) {
       element.signature = signature;
       element.setAttribute('aria-current', String(agent.id === activeId));
-      element.title = title(agent);
+      element.title = name;
       const meta = node('span', 'agent-meta');
       meta.append(
         node('span', `state-dot ${stall ? 'stalled' : agent.inbox}`),
-        document.createTextNode(
-          stall ? 'Stalled' : agent.interrupt_pending ? 'Interrupting…' : role,
-        ),
+        stall ? 'Stalled' : agent.interrupt_pending ? 'Interrupting…' : role,
       );
       const timestamp = node('time', 'agent-time', relativeTime(time));
       timestamp.dateTime = new Date(time).toISOString();
       timestamp.title = new Date(time).toLocaleString();
-      element.replaceChildren(node('span', 'agent-title', title(agent)), timestamp, meta);
+      element.replaceChildren(node('span', 'agent-title', name), timestamp, meta);
     }
     keep.add(element);
     if (element !== position) container.insertBefore(element, position);

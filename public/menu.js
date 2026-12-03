@@ -1,6 +1,8 @@
+const sheet = matchMedia('(max-width: 600px)');
+
 /**
- * A popover menu below its button. Opening focuses the first item, arrow keys move between items,
- * and Escape, Tab or an outside tap closes it.
+ * A popover menu below its button, or a sheet along the bottom edge on phones. Opening focuses
+ * the first item, arrow keys move between items, and Escape, Tab or an outside tap closes it.
  */
 export function enableMenu({ button, menu, available }) {
   const items = () =>
@@ -10,13 +12,18 @@ export function enableMenu({ button, menu, available }) {
     if (event.newState !== 'open') return;
     if (!available()) return event.preventDefault();
     const rect = button.getBoundingClientRect();
-    menu.style.top = `${rect.bottom + 6}px`;
-    menu.style.maxHeight = `calc(100dvh - ${rect.bottom + 18}px - var(--safe-bottom))`;
-    menu.style.right = `${document.documentElement.clientWidth - rect.right}px`;
+    const below = !sheet.matches;
+    menu.style.top = below ? `${rect.bottom + 6}px` : '';
+    menu.style.maxHeight = below
+      ? `calc(100dvh - ${rect.bottom + 18}px - var(--safe-bottom))`
+      : '';
+    menu.style.right = below ? `${document.documentElement.clientWidth - rect.right}px` : '';
   });
   menu.addEventListener('toggle', (event) => {
     const open = event.newState === 'open';
     button.setAttribute('aria-expanded', String(open));
+    // A popover lets taps through to the page. Under a sheet they should only dismiss it.
+    document.documentElement.classList.toggle('sheet-open', open && sheet.matches);
     if (open) items()[0]?.focus({ preventScroll: true });
   });
   menu.addEventListener('keydown', (event) => {
@@ -34,9 +41,10 @@ export function enableMenu({ button, menu, available }) {
     event.preventDefault();
     next.focus();
   });
-  return {
-    close() {
-      if (menu.matches(':popover-open')) menu.hidePopover();
-    },
+  const close = () => {
+    if (menu.matches(':popover-open')) menu.hidePopover();
   };
+  // The menu is placed when it opens, so it does not survive a change between sheet and popup.
+  sheet.addEventListener('change', close);
+  return { close };
 }

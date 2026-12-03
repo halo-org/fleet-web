@@ -8,29 +8,44 @@
 }
 .role-selection {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 16px;
-  width: 100%;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
+  gap: 6px;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 10px 18px;
   border-radius: var(--radius-lg);
-  background: var(--surface);
-  text-align: left;
+  text-align: center;
 }
 .role-selection:active {
-  background: var(--hover);
+  background: var(--selected);
 }
 @media (hover: hover) {
   .role-selection:hover {
-    border-color: var(--faint);
+    background: var(--hover);
   }
 }
-.role-selection > svg {
-  margin-left: auto;
-  color: var(--muted);
+.role-selection-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.role-selection-title svg {
   width: 15px;
   height: 15px;
+  color: var(--faint);
   transform: rotate(90deg);
+}
+.role-selection .role-description {
+  max-width: 56ch;
+  margin: 0;
+  font-size: 14px;
 }
 .role-text {
   min-width: 0;
@@ -38,12 +53,13 @@
 }
 .role-title {
   display: block;
-  font-size: 13px;
-  font-weight: 560;
+  font-size: 14px;
+  font-weight: 550;
 }
 .role-name {
   margin-left: 8px;
-  font-size: 11px;
+  font-family: var(--mono);
+  font-size: 12px;
   font-weight: 400;
   color: var(--muted);
 }
@@ -52,10 +68,10 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--muted);
-  margin-top: 3px;
+  margin-top: 2px;
 }
 .role-dialog {
   width: min(560px, calc(100vw - var(--safe-left) - var(--safe-right) - 32px));
@@ -72,27 +88,28 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px 4px 20px;
+  padding: 10px 10px 4px 20px;
   flex-shrink: 0;
 }
 .role-dialog-header h2 {
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 600;
   margin: 0;
 }
 .role-search {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 6px 16px 12px;
+  margin: 6px 14px 10px;
   padding: 9px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--bg);
   flex-shrink: 0;
+  transition: border-color var(--quick);
 }
 .role-search:focus-within {
-  border-color: var(--accent);
+  border-color: var(--faint);
 }
 .role-search > svg {
   width: 16px;
@@ -114,7 +131,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  padding: 0 8px 8px;
+  scrollbar-color: var(--line) transparent;
+  padding: 0 6px 6px;
 }
 .role-option {
   display: flex;
@@ -129,6 +147,9 @@
 .role-option:active,
 .role-option:focus-visible {
   background: var(--hover);
+}
+.role-option:active {
+  background: var(--selected);
 }
 @media (hover: hover) {
   .role-option:hover {
@@ -153,25 +174,23 @@
 }
 @media (max-width: 600px) {
   .role-dialog {
-    inset: var(--safe-top) 0 0;
     width: 100%;
+    height: min(560px, 82dvh);
     max-height: calc(100dvh - var(--safe-top) - 12px);
-    margin: auto 0 0;
-    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    border-bottom: 0;
-    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
   }
   .role-search input {
     font-size: 16px;
   }
+  .role-option {
+    min-height: 52px;
+  }
 }
+/* One field to a row, in a column narrow enough that none is stretched. */
 .parameter-fields:not(:empty) {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 20px;
-  border-top: 1px solid var(--line);
-  margin-top: 24px;
-  padding-top: 22px;
+  gap: 18px;
+  max-width: 440px;
+  margin: 24px auto 8px;
 }
 .parameter-field {
   min-width: 0;
@@ -183,46 +202,90 @@
   gap: 8px;
   min-height: 22px;
   margin-bottom: 5px;
-  font-size: 12px;
-  font-weight: 550;
+  font-size: 13px;
+  font-weight: 500;
 }
 .parameter-reset {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   padding: 2px 0 2px 8px;
   font-weight: 400;
 }
 .parameter-reset:hover {
   color: var(--text);
 }
+/* One look for every field: the same height, edge and focus, whatever kind of value it takes. */
 .parameter-field > input:not([type='checkbox']),
 .parameter-field > select,
-.parameter-field > textarea {
+.parameter-field > textarea,
+.connection-key input,
+.provider-review textarea.parameter-json {
   width: 100%;
-  min-height: 38px;
-  padding: 8px 10px;
+  min-height: 36px;
+  padding: 7px 11px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
+  transition: border-color var(--quick);
 }
-.parameter-field > textarea {
+@media (hover: hover) {
+  .parameter-field > input:not([type='checkbox']):hover,
+  .parameter-field > select:hover,
+  .parameter-field > textarea:hover,
+  .connection-key input:hover,
+  .provider-review textarea.parameter-json:hover {
+    border-color: var(--faint);
+  }
+}
+/* Numbers are typed. The stepper arrows only crowd the field. */
+.parameter-field > input[type='number'] {
+  appearance: textfield;
+}
+.parameter-field > input[type='number']::-webkit-inner-spin-button {
+  appearance: none;
+}
+.parameter-field > select {
+  appearance: none;
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2366666d' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 15px;
+  cursor: pointer;
+}
+@media (prefers-color-scheme: dark) {
+  .parameter-field > select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239c9ca4' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+}
+.parameter-field > textarea,
+.provider-review textarea.parameter-json {
+  display: block;
   resize: vertical;
 }
-.parameter-json {
-  font-family: 'SFMono-Regular', Consolas, monospace;
+/* Where text areas can grow with what is typed, there is no grip to drag. */
+@supports (field-sizing: content) {
+  .parameter-field > textarea,
+  .provider-review textarea.parameter-json {
+    field-sizing: content;
+    max-height: 60dvh;
+    resize: none;
+  }
+}
+.parameter-field > .parameter-json,
+.provider-review textarea.parameter-json {
+  font-family: var(--mono);
+  font-size: 12.5px;
 }
 .parameter-description,
 .parameter-hint {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   display: block;
   margin: 5px 0 0;
-}
-.parameter-hint {
-  color: var(--muted);
-  font-size: 11px;
 }
 .parameter-hint:empty {
   display: none;
@@ -231,34 +294,48 @@
   appearance: none;
   display: block;
   position: relative;
-  width: 36px;
-  height: 21px;
+  width: 38px;
+  height: 22px;
   border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--hover);
+  border: 0;
+  background: var(--selected);
   cursor: pointer;
   margin: 8px 0;
+  transition: background-color var(--quick);
 }
 .parameter-toggle::before {
   content: '';
   position: absolute;
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
   left: 2px;
   top: 2px;
   border-radius: 50%;
-  background: var(--muted);
+  background: #fff;
+  box-shadow: 0 1px 2px #0000002e;
+  transition: translate var(--quick) var(--ease-out);
 }
 .parameter-toggle:checked {
   background: var(--accent);
-  border-color: var(--accent);
 }
 .parameter-toggle:checked::before {
-  left: 17px;
-  background: var(--surface);
+  translate: 16px;
 }
 .parameter-toggle:indeterminate::before {
-  left: 9px;
+  translate: 8px;
+}
+@media (forced-colors: active) {
+  .parameter-toggle {
+    border: 1px solid ButtonText;
+  }
+  .parameter-toggle::before {
+    top: 1px;
+    left: 1px;
+    background: ButtonText;
+  }
+  .parameter-toggle:checked {
+    background: Highlight;
+  }
 }
 .parameter-options {
   display: flex;
@@ -271,20 +348,18 @@
 .parameter-option {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12px;
+  gap: 6px;
+  font-size: 13px;
 }
 .parameter-option input {
   accent-color: var(--accent);
 }
 @media (max-width: 600px) {
-  .parameter-fields:not(:empty) {
-    grid-template-columns: 1fr;
-    gap: 14px;
-  }
   .parameter-field > input:not([type='checkbox']),
   .parameter-field > select,
   .parameter-field > textarea {
+    min-height: 44px;
+    padding: 11px 12px;
     font-size: 16px;
   }
 }
@@ -292,6 +367,10 @@
 .main[data-view='providers'] .composer-dock {
   padding-top: 0;
   padding-bottom: var(--safe-bottom);
+}
+.main[data-view='roles'] .composer-dock::before,
+.main[data-view='providers'] .composer-dock::before {
+  content: none;
 }
 .main[data-view='roles'] .composer-form,
 .main[data-view='roles'] .queued-messages,
@@ -302,7 +381,7 @@
 .roles-view {
   max-width: calc(var(--column) + 60px);
   margin: 0 auto;
-  padding: var(--status-space) 30px 40px;
+  padding: var(--status-space) 30px 48px;
 }
 .roles-view > .role-notice {
   margin: 0;
@@ -320,14 +399,15 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-height: 48px;
+  min-height: 52px;
   justify-content: center;
-  padding: 9px 10px;
-  border-radius: var(--radius-sm);
+  margin: 0 -10px;
+  padding: 10px;
+  border-radius: var(--radius);
   outline-offset: -2px;
 }
 .role-entry:active {
-  background: var(--hover);
+  background: var(--selected);
 }
 @media (hover: hover) {
   .role-entry:hover {
@@ -341,8 +421,8 @@
   min-width: 0;
 }
 .role-entry-title {
-  font-size: 13px;
-  font-weight: 560;
+  font-size: 14px;
+  font-weight: 550;
   overflow-wrap: anywhere;
 }
 .roles-view code {
@@ -357,26 +437,27 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 .role-badge {
   flex-shrink: 0;
-  padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xs);
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--hover);
   color: var(--muted);
+  font-family: inherit;
   font-size: 11px;
-  line-height: 16px;
+  line-height: 18px;
 }
 .role-header {
   margin-bottom: 28px;
 }
 .role-header h1 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 560;
-  letter-spacing: -0.4px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 .role-header h1:focus {
@@ -393,11 +474,10 @@
 .role-header-description {
   margin: 10px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 .role-start {
   margin-top: 18px;
-  font-size: 13px;
 }
 .role-section + .role-section {
   margin-top: 24px;
@@ -409,8 +489,8 @@
   justify-content: space-between;
   min-height: 30px;
   margin: 0 0 4px;
-  font-size: 11px;
-  font-weight: 550;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--muted);
 }
 .role-section-heading .icon-button {
@@ -429,9 +509,10 @@
   align-items: center;
   gap: 2px 8px;
   min-height: 32px;
+  margin: 0 -8px;
   padding: 6px 8px 6px 26px;
   border-radius: var(--radius-sm);
-  font-size: 12px;
+  font-size: 13px;
   list-style: none;
   outline-offset: -2px;
 }
@@ -451,13 +532,12 @@ summary.role-line:active,
   position: absolute;
   top: calc(6px + 0.5lh - 5px);
   left: 8px;
-  color: var(--muted);
-  opacity: 0.5;
+  color: var(--faint);
 }
 .role-chevron svg {
   width: 10px;
   height: 10px;
-  transition: transform 0.15s;
+  transition: transform var(--quick) var(--ease-out);
 }
 .role-row[open] > .role-line .role-chevron svg {
   transform: rotate(90deg);
@@ -480,7 +560,7 @@ summary.role-line:active,
   overflow-wrap: anywhere;
 }
 .role-details {
-  padding: 6px 8px 10px 26px;
+  padding: 6px 0 10px 18px;
 }
 .role-details > * + * {
   margin-top: 8px;
@@ -491,20 +571,20 @@ summary.role-line:active,
   margin: 0;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--surface);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .role-prompt {
-  font-size: 12px;
+  font-size: 13px;
 }
 .role-prose,
 .role-field {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -518,8 +598,8 @@ summary.role-line:active,
 }
 .role-empty {
   margin: 0;
-  padding: 6px 8px 6px 26px;
-  font-size: 12px;
+  padding: 6px 0 6px 18px;
+  font-size: 13px;
   color: var(--muted);
 }
 .role-tool-list {
@@ -537,7 +617,7 @@ summary.role-line:active,
 }
 .role-tool-list li {
   padding: 3px 0;
-  font-size: 12px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .role-tool-target {
@@ -558,12 +638,12 @@ summary.role-line:active,
 }
 .role-tool-title {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .role-error p {
   margin: 0 0 12px;
-  font-size: 13px;
+  font-size: 14px;
 }
 .role-error pre {
   color: var(--danger);
@@ -579,62 +659,70 @@ summary.role-line:active,
   color: var(--muted);
   font-size: 13px;
 }
+/* Forms keep to a narrower measure than pages, so fields are not stretched thin. */
+.role-editor,
+.provider-form {
+  max-width: 560px;
+}
 .role-editor-fields {
   display: grid;
-  gap: 22px;
+  gap: 20px;
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
-.role-editor textarea {
-  field-sizing: content;
-}
 /* A switch sits beside its label, as in other settings. */
-.role-editor .parameter-field:has(> .parameter-toggle) {
+.parameter-field:has(> .parameter-toggle) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  align-content: start;
   column-gap: 16px;
 }
-.role-editor .parameter-field:has(> .parameter-toggle) .parameter-heading {
+.parameter-field:has(> .parameter-toggle) .parameter-heading {
   margin: 0;
 }
-.role-editor .parameter-field > .parameter-toggle {
+.parameter-field > .parameter-toggle {
   margin: 0;
 }
-.role-editor .parameter-field:has(> .parameter-toggle) .parameter-description {
+.parameter-field:has(> .parameter-toggle) :is(.parameter-description, .parameter-hint) {
   grid-column: 1 / -1;
 }
-.role-editor-prompt {
-  min-height: calc(12lh + 18px);
-  line-height: 1.55;
+.parameter-field > .role-editor-prompt {
+  min-height: calc(8lh + 16px);
 }
 .role-editor .parameter-json {
-  min-height: calc(10lh + 18px);
-  font-size: 12px;
-  line-height: 1.55;
+  min-height: calc(8lh + 16px);
 }
-.role-editor-error {
-  margin: 20px 0 0;
+/* A form's error and actions stay in view at its end, however long it is. */
+.form-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: 28px;
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.form-footer .error-text {
+  margin: 0 0 12px;
   color: var(--danger);
   font-size: 13px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.role-editor-actions {
+.form-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 24px;
 }
-.role-editor-actions .text-button {
-  min-height: 42px;
-  padding: 10px 14px;
-  font-size: 13px;
+.form-actions .text-button {
+  min-height: 38px;
+  padding: 8px 14px;
 }
-.role-editor-actions .text-button.role-delete {
+.form-actions .role-delete {
   margin-left: auto;
   color: var(--danger);
 }
@@ -642,17 +730,27 @@ summary.role-line:active,
   .roles-view {
     padding: var(--status-space) 16px 32px;
   }
+  .role-selection-title {
+    font-size: 22px;
+  }
   .role-entry {
-    padding: 10px 6px;
+    margin: 0 -8px;
+    padding: 11px 8px;
+  }
+  .role-entry-title {
+    font-size: 16px;
+  }
+  .role-entry-description {
+    font-size: 14px;
   }
   .role-line {
-    min-height: 40px;
-    padding: 9px 4px 9px 22px;
-    font-size: 13px;
+    min-height: 42px;
+    padding-top: 9px;
+    padding-bottom: 9px;
+    font-size: 14px;
   }
   .role-chevron {
     top: calc(9px + 0.5lh - 5px);
-    left: 4px;
   }
   .role-prose,
   .role-field,
@@ -660,9 +758,13 @@ summary.role-line:active,
   .role-tool-list li,
   .role-tool-title,
   .role-prompt {
-    font-size: 13px;
+    font-size: 14px;
   }
-  .role-details {
-    padding-left: 22px;
+  .form-actions .text-button {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  .roles-view:has(.form-footer) {
+    padding-bottom: 0;
   }
 }
