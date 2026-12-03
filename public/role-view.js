@@ -19,7 +19,9 @@ export function renderRoleList(container, entries) {
     link.href = `#roles/${encodeURIComponent(role.name)}`;
     const heading = node('span', 'role-entry-heading');
     heading.append(node('span', 'role-entry-title', role.title || role.name));
-    if (role.title) heading.append(node('code', 'role-entry-name', role.name));
+    // The name is shown beside a title that says something else, not one that repeats it.
+    if (role.title && role.title.toLowerCase() !== role.name.toLowerCase())
+      heading.append(node('code', 'role-entry-name', role.name));
     if (role.hidden) heading.append(node('span', 'role-badge', 'Hidden'));
     link.append(heading);
     if (role.description) link.append(node('span', 'role-entry-description', role.description));
@@ -52,11 +54,11 @@ export function renderRole(container, role, onNewAgent, loadTools) {
   const parameters = Object.entries(role.parameters || {});
   const compaction = role.compaction || {};
   const sections = [
-    section('Model', [selectionRow(role.model.name, '', role.model.config)]),
+    section('Model', [selectionRow(role.model.name, [], role.model.config)]),
     section(
       'Tools',
       tools.map(([alias, tool]) =>
-        selectionRow(alias, tool.name, tool.config, () =>
+        selectionRow(alias, [['Tool', tool.name]], tool.config, () =>
           lookUpTools(loadTools, 'tool', tool.name),
         ),
       ),
@@ -66,7 +68,7 @@ export function renderRole(container, role, onNewAgent, loadTools) {
       section(
         'Toolkits',
         toolkits.map(([alias, toolkit]) =>
-          selectionRow(alias, toolkit.name, toolkit.config, () =>
+          selectionRow(alias, [['Toolkit', toolkit.name]], toolkit.config, () =>
             lookUpTools(loadTools, 'toolkit', toolkit.name),
           ),
         ),
@@ -75,7 +77,7 @@ export function renderRole(container, role, onNewAgent, loadTools) {
       section('Workspace', [
         selectionRow(
           role.workspace.name,
-          role.workspace.id ? `ID ${role.workspace.id}` : '',
+          role.workspace.id ? [['ID', role.workspace.id]] : [],
           role.workspace.config,
         ),
       ]),
@@ -378,21 +380,29 @@ function row(primary, secondary, details = [], collapsible = details.length > 0)
   return element;
 }
 
-function selectionRow(name, secondary, config = {}, lookUp) {
+/**
+ * A model, tool, toolkit or workspace by the one name the role knows it by. Its other names
+ * wait in the opened row, each under a label saying what it is: the provider's item it stands
+ * for, and the title its provider gives it when that says more than the name.
+ */
+function selectionRow(name, facts, config = {}, lookUp) {
   const settings = Object.keys(config).length;
-  const offered = lookUp && node('div');
+  const offered = lookUp && node('div', 'role-offered');
   const element = row(
     node('code', 'role-key', name),
-    [secondary, settings && `${settings} ${settings === 1 ? 'setting' : 'settings'}`]
-      .filter(Boolean)
-      .join(' · '),
-    [offered, settings && renderValue(config)].filter(Boolean),
+    settings ? `${settings} ${settings === 1 ? 'setting' : 'settings'}` : '',
+    [
+      ...facts.map(([label, value]) => field(label, node('code', '', value))),
+      offered,
+      settings && labelled('Configuration', renderValue(config)),
+    ].filter(Boolean),
   );
-  if (offered) element.addEventListener('toggle', () => showTools(offered, lookUp), { once: true });
+  if (offered)
+    element.addEventListener('toggle', () => showTools(offered, lookUp, name), { once: true });
   return element;
 }
 
-async function showTools(container, lookUp) {
+async function showTools(container, lookUp, name) {
   container.replaceChildren(prose('Loading…'));
   const result = await lookUp().catch(() => ({ status: 'failed' }));
   const message = {
@@ -402,14 +412,17 @@ async function showTools(container, lookUp) {
   }[result.status];
   if (message) container.replaceChildren(prose(message));
   else if (result.tools) container.replaceChildren(toolList(result.tools));
-  else if (result.tool?.title || result.tool?.description)
-    container.replaceChildren(
-      ...[
-        result.tool.title && node('p', 'role-tool-title', result.tool.title),
-        result.tool.description && prose(result.tool.description),
-      ].filter(Boolean),
-    );
-  else container.remove();
+  else {
+    // A title that only repeats the name in other letters adds nothing to it.
+    const title = result.tool?.title;
+    const said = title?.toLowerCase().replaceAll(/[\s_-]/g, '') === name.toLowerCase().replaceAll(/[\s_-]/g, '');
+    const parts = [
+      title && !said && field('Title', node('span', 'role-tool-title', title)),
+      result.tool?.description && prose(result.tool.description),
+    ].filter(Boolean);
+    if (parts.length) container.replaceChildren(...parts);
+    else container.remove();
+  }
 }
 
 function toolList(tools) {
