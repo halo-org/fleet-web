@@ -567,12 +567,14 @@ function render(connection) {
       const form = node('form', 'connection-key');
       const key = node('input', '');
       key.type = 'password';
-      key.placeholder = 'API key';
+      key.placeholder = method.title;
       key.autocomplete = 'off';
       key.required = true;
       key.setAttribute('aria-label', `${connection.title} API key`);
       key.dataset.key = controlKey('api-key', connection.id, method.name);
-      const save = node('button', 'outline-button', method.title);
+      // The field is named for the key, so the button says only what it does with it.
+      const save = node('button', 'outline-button', 'Save');
+      save.setAttribute('aria-label', `Save ${method.title}`);
       save.type = 'submit';
       save.dataset.key = controlKey('save-key', connection.id, method.name);
       save.disabled = submitting.has(save.dataset.key);
