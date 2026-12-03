@@ -25,9 +25,17 @@ test('chooses titles by metadata version, not collection or read revisions', () 
   assert.equal(agentTitle(metadata), 'New');
   assert.equal(agentTitle(agent(null)), 'assistant · 234567');
   assert.equal(agentTitle(agent(null), 'Assistant'), 'Assistant · 234567');
+});
+
+test('initial titles are one trimmed line of at most 100 characters', () => {
   assert.equal(initialTitle('  First\n\nmessage  '), 'First message');
   assert.equal(initialTitle('x'.repeat(200)).length, 100);
+  assert.equal(initialTitle(`${'x'.repeat(99)} more`), 'x'.repeat(99));
   assert.equal(initialTitle(`${'x'.repeat(99)}🚀more`), `${'x'.repeat(99)}🚀`);
+  assert.equal(initialTitle('🚀'.repeat(150)), '🚀'.repeat(100));
+  assert.equal(initialTitle('Ring\u0007the\tbell\u2028now\u0085'), 'Ring the bell now');
+  assert.equal(initialTitle('\u0000\u2029 \u0007', 'Image'), 'Image');
+  assert.equal(initialTitle('A\uD800B'), 'A\uFFFDB');
 });
 
 test('saves titles with the metadata precondition and an idempotency key', async (context) => {
@@ -44,6 +52,24 @@ test('saves titles with the metadata precondition and an idempotency key', async
   assert.equal(sent.headers['if-match'], '"5"');
   assert.ok(sent.headers['idempotency-key']);
   assert.deepEqual(JSON.parse(sent.body), { title: 'Review 🚀' });
+  assert.equal(edit.operation, null);
+});
+
+test('saves edited titles as one trimmed line', async (context) => {
+  const sent = [];
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    sent.push(JSON.parse(options.body));
+    return new Response(null, { status: 204 });
+  });
+  const edit = new TitleEdit(agent());
+  edit.value = '\tWeekly\u0007 review\u2028notes ';
+  await edit.save();
+  edit.value = `${'🚀'.repeat(100)} `;
+  await edit.save();
+  assert.deepEqual(sent, [{ title: 'Weekly review notes' }, { title: '🚀'.repeat(100) }]);
+  edit.value = 'x'.repeat(101);
+  await assert.rejects(edit.save(), /at most 100 characters/);
+  assert.equal(sent.length, 2);
   assert.equal(edit.operation, null);
 });
 
