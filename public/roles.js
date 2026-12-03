@@ -1,6 +1,7 @@
 import { request } from './api.js';
 import { removeClosed } from './motion.js';
 import { node, icon } from './render.js';
+import { valueType } from './schema.js';
 
 export class RolePicker {
   constructor(element, preferred, onChange) {
@@ -243,6 +244,7 @@ function choices(schema) {
 
 export function parameterField(name, definition, initial, prefix = 'parameter') {
   const schema = definition.schema || {};
+  const { type, nullable } = valueType(schema);
   const title = definition.title || schema.title || name;
   const description = definition.description || schema.description;
   const element = node('div', 'parameter-field');
@@ -258,8 +260,7 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
   let edited = false;
   const value = changed ? initial[name] : definition.default;
   const options = choices(schema);
-  const itemOptions =
-    schema.uniqueItems && schema.type === 'array' ? choices(schema.items || {}) : null;
+  const itemOptions = schema.uniqueItems && type === 'array' ? choices(schema.items || {}) : null;
   let control;
   let read;
   let set;
@@ -287,7 +288,7 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
       control.value = explicit && index !== -1 ? String(index) : '';
     };
     read = () => (control.value === '' ? undefined : options[Number(control.value)].value);
-  } else if (schema.type === 'boolean') {
+  } else if (type === 'boolean') {
     control = node('input', 'parameter-toggle');
     control.type = 'checkbox';
     set = (value) => {
@@ -313,31 +314,35 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
       });
     read = () =>
       itemOptions.filter((_, index) => inputs[index].checked).map((option) => option.value);
-  } else if (['string', 'integer', 'number'].includes(schema.type)) {
-    const multiline = schema.type === 'string' && schema.contentMediaType?.startsWith('text/');
+  } else if (['string', 'integer', 'number'].includes(type)) {
+    const multiline = type === 'string' && schema.contentMediaType?.startsWith('text/');
     control = node(multiline ? 'textarea' : 'input');
     if (multiline) control.rows = 3;
     else
       control.type =
-        schema.type !== 'string'
+        type !== 'string'
           ? 'number'
           : schema.writeOnly
             ? 'password'
             : { email: 'email', uri: 'url', date: 'date', time: 'time' }[schema.format] || 'text';
-    if (schema.type !== 'string') {
-      control.step = schema.multipleOf || (schema.type === 'integer' ? 1 : 'any');
+    if (type !== 'string') {
+      control.step = schema.multipleOf || (type === 'integer' ? 1 : 'any');
       if (schema.minimum !== undefined) control.min = schema.minimum;
       if (schema.maximum !== undefined) control.max = schema.maximum;
     } else {
       if (schema.minLength !== undefined) control.minLength = schema.minLength;
       if (schema.maxLength !== undefined) control.maxLength = schema.maxLength;
     }
-    control.placeholder = 'Not set';
+    // A schema's own default is what an empty field gets.
+    control.placeholder = ['string', 'number'].includes(typeof schema.default)
+      ? String(schema.default)
+      : 'Not set';
     set = (value) => {
       control.value = value ?? '';
     };
     read = () => {
-      if (schema.type === 'string') return control.value;
+      if (nullable && control.value === '') return null;
+      if (type === 'string') return control.value;
       if (!Number.isFinite(control.valueAsNumber)) throw new Error('Enter a number.');
       return control.valueAsNumber;
     };
@@ -345,7 +350,7 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
     control = node('textarea', 'parameter-json');
     control.rows = 3;
     control.spellcheck = false;
-    control.placeholder = 'JSON';
+    control.placeholder = { array: 'JSON list', object: 'JSON object' }[type] || 'JSON';
     set = (value) => {
       control.value = value === undefined ? '' : JSON.stringify(value, null, 2);
     };
@@ -356,9 +361,10 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
       } catch {
         throw new Error('Enter valid JSON.');
       }
-      if (schema.type === 'object' && (!value || typeof value !== 'object' || Array.isArray(value)))
+      if (nullable && value === null) return value;
+      if (type === 'object' && (!value || typeof value !== 'object' || Array.isArray(value)))
         throw new Error('Enter a JSON object.');
-      if (schema.type === 'array' && !Array.isArray(value)) throw new Error('Enter a JSON array.');
+      if (type === 'array' && !Array.isArray(value)) throw new Error('Enter a JSON array.');
       return value;
     };
   }
@@ -373,7 +379,7 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
         ? ''
         : hasDefault
           ? 'Role default'
-          : schema.type === 'boolean'
+          : type === 'boolean'
             ? 'Not set'
             : '';
   };
