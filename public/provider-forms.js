@@ -28,7 +28,8 @@ let forms = 0;
 const armDelay = 600;
 
 export function renderProviderForm(container, options) {
-  const { provider, plugins, providers, message, onSaved, onCancel, onConflict } = options;
+  const { provider, plugins, providers, selected, message, onSaved, onCancel, onConflict } =
+    options;
   const id = `provider-form-${++forms}`;
   const editing = !!provider;
   const form = node('form', 'provider-form');
@@ -55,7 +56,7 @@ export function renderProviderForm(container, options) {
       option.value = entry.name;
       plugin.append(option);
     }
-    plugin.value = available[0]?.name ?? '';
+    plugin.value = (available.find((entry) => entry.name === selected) ?? available[0])?.name ?? '';
     fields.append(
       available.length
         ? field('Plugin', plugin)

@@ -288,12 +288,15 @@
     font-size: 16px;
   }
 }
-.main[data-view='roles'] .composer-dock {
+.main[data-view='roles'] .composer-dock,
+.main[data-view='providers'] .composer-dock {
   padding-top: 0;
   padding-bottom: var(--safe-bottom);
 }
 .main[data-view='roles'] .composer-form,
-.main[data-view='roles'] .queued-messages {
+.main[data-view='roles'] .queued-messages,
+.main[data-view='providers'] .composer-form,
+.main[data-view='providers'] .queued-messages {
   display: none;
 }
 .roles-view {

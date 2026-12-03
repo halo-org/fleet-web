@@ -18,6 +18,9 @@ import {
   pluginInUse,
   previewPlugin,
   previewProvider,
+  providerGroups,
+  providerRoute,
+  providerStatus,
   readable,
   removePlugin,
   replacements,
@@ -339,6 +342,118 @@ test('an upgrade replaces only the chosen providers, with their listed version a
     home: { version: '2', capabilities: { http: ['https://api.example.com'] } },
   });
   assert.deepEqual(replacements(providers, new Map()), {});
+});
+
+test('groups providers under their plugin, used plugins first and unreadable providers last', () => {
+  const plugins = [
+    { name: 'tasks', source: 'installed' },
+    { name: 'openai', source: 'bundled' },
+    { name: 'mcp', source: 'installed', status: 'failed', error: 'Shadowed' },
+    { name: 'mcp', source: 'bundled' },
+    { name: 'agents', source: 'bundled' },
+  ];
+  const providers = [
+    { name: 'linear', plugin: 'mcp' },
+    { name: 'old', status: 'failed' },
+    { name: 'fastmail', plugin: 'mcp' },
+    { name: 'openai', plugin: 'openai' },
+    { name: 'lost', plugin: 'removed' },
+  ];
+  const groups = providerGroups(providers, plugins);
+  assert.deepEqual(
+    groups.map(({ name, providers }) => [name, providers.map((provider) => provider.name)]),
+    [
+      ['mcp', ['fastmail', 'linear']],
+      ['openai', ['openai']],
+      ['removed', ['lost']],
+      ['agents', []],
+      ['tasks', []],
+      [null, ['old']],
+    ],
+  );
+  assert.deepEqual(
+    groups[0].plugins.map((plugin) => plugin.source),
+    ['bundled', 'installed'],
+  );
+  assert.deepEqual(
+    providerGroups(providers.slice(0, 2)).map((group) => group.name),
+    ['mcp', null],
+  );
+});
+
+test('says whether a provider failed, needs a sign-in or who it is signed in as', () => {
+  const key = { name: 'key', title: 'Save key', kind: 'api_key' };
+  const oauth = { name: 'oauth', title: 'Sign in', kind: 'oauth' };
+  const provider = { name: 'linear', plugin: 'mcp', status: 'loaded' };
+  const status = (connections, entry = provider) =>
+    providerStatus(
+      entry,
+      connections.map((connection) => ({ provider: 'linear', ...connection })),
+    );
+  assert.deepEqual(status([], { ...provider, status: 'failed' }), {
+    text: 'Failed to load',
+    attention: 'failed',
+  });
+  assert.deepEqual(status([]), { text: '' });
+  assert.deepEqual(status([{ connected: false, methods: [oauth] }]), {
+    text: 'Not signed in',
+    attention: 'sign-in',
+  });
+  assert.deepEqual(status([{ connected: true, requested_scopes: ['write'], methods: [oauth] }]), {
+    text: 'Asks for more access',
+    attention: 'sign-in',
+  });
+  assert.deepEqual(status([{ connected: true, email: 'a@example.com', methods: [oauth] }]), {
+    text: 'Signed in as a@example.com',
+  });
+  assert.deepEqual(status([{ connected: true, methods: [key] }]), { text: 'Connected' });
+  assert.deepEqual(status([{ connected: false, methods: [{ ...oauth, available: false }] }]), {
+    text: 'Not connected',
+  });
+  assert.deepEqual(
+    status([
+      {
+        connected: true,
+        requested_scopes: ['write'],
+        methods: [{ ...oauth, available: false }],
+      },
+    ]),
+    { text: 'Asks for more access', attention: 'sign-in' },
+  );
+  assert.deepEqual(
+    status([
+      { title: 'Mail', connected: true, methods: [key] },
+      { title: 'Calendar', connected: false, methods: [key] },
+    ]),
+    { text: 'Calendar: Not signed in', attention: 'sign-in' },
+  );
+  assert.deepEqual(
+    status([
+      { title: 'Mail', connected: true, methods: [key] },
+      { title: 'Calendar', connected: true, methods: [key] },
+    ]),
+    { text: '2 connected' },
+  );
+  assert.deepEqual(status([{ provider: 'other', connected: false, methods: [key] }]), {
+    text: '',
+  });
+});
+
+test('reads providers pages from the location hash', () => {
+  assert.deepEqual(providerRoute('#providers'), { page: 'list' });
+  assert.deepEqual(providerRoute('#providers/work%20mail'), {
+    page: 'provider',
+    name: 'work mail',
+  });
+  assert.deepEqual(providerRoute('#providers/linear/edit'), { page: 'edit', name: 'linear' });
+  assert.deepEqual(providerRoute('#new-provider'), { page: 'new', plugin: undefined });
+  assert.deepEqual(providerRoute('#new-provider/mcp'), { page: 'new', plugin: 'mcp' });
+  assert.deepEqual(providerRoute('#plugins/mcp'), { page: 'plugin', name: 'mcp' });
+  assert.deepEqual(providerRoute('#plugins/mcp/upgrade'), { page: 'upgrade', name: 'mcp' });
+  assert.deepEqual(providerRoute('#new-plugin'), { page: 'install' });
+  assert.deepEqual(providerRoute('#providers/%E0'), { page: 'provider', name: '%E0' });
+  assert.equal(providerRoute('#roles'), null);
+  assert.equal(providerRoute('#providers/a/b'), null);
 });
 
 test('compares grants by what they allow', () => {

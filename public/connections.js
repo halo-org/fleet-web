@@ -1,5 +1,6 @@
 import { request } from './api.js';
-import { icon, renderConfirmation } from './render.js';
+import { node, renderConfirmation } from './render.js';
+import { renderRoleError } from './role-view.js';
 import { attemptText, offersPaste, signInChoices, startAuthorization } from './sign-in.js';
 import {
   deleteProvider,
@@ -7,132 +8,99 @@ import {
   latest,
   listPlugins,
   pluginInUse,
+  providerGroups,
   readable,
   removePlugin,
 } from './providers.js';
 import { renderPluginForm, renderProviderForm } from './provider-forms.js';
+import {
+  pageHeader,
+  pluginHref,
+  providerHref,
+  renderPluginPage,
+  renderProviderDetails,
+  renderProviderList,
+  renderProviderTop,
+} from './provider-view.js';
 
-const button = document.createElement('button');
-button.type = 'button';
-button.className = 'sidebar-row';
-button.append(icon('plug'), 'Providers');
-document.getElementById('roles-link').after(button);
-
-const dialog = document.createElement('dialog');
-dialog.setAttribute('aria-labelledby', 'connections-title');
-dialog.innerHTML = `
-  <div class="dialog-content">
-    <div class="dialog-heading">
-      <h2 id="connections-title">Providers</h2>
-      <button class="icon-button" aria-label="Close providers"></button>
-    </div>
-    <div class="provider-list">
-      <div class="connection-cards"></div>
-      <div class="connection-actions" hidden>
-        <button type="button" class="text-button" data-key="add-provider">Add provider</button>
-      </div>
-      <details class="plugin-section" hidden>
-        <summary class="section-heading">
-          <span class="heading-label"><span class="section-chevron"></span>Plugins</span>
-        </summary>
-        <div class="plugin-cards"></div>
-        <div class="connection-actions">
-          <button type="button" class="text-button" data-key="add-plugin">Add plugin</button>
-        </div>
-      </details>
-      <p class="error-text" role="alert" hidden></p>
-    </div>
-    <div class="provider-panel" hidden></div>
-  </div>`;
-document.body.append(dialog);
-dialog.querySelector('.icon-button').append(icon('close'));
-dialog.querySelector('.icon-button').onclick = () => dialog.close();
-dialog.addEventListener('click', (event) => {
-  if (event.target === dialog) dialog.close();
-});
-
-const cards = dialog.querySelector('.connection-cards');
-const errorText = dialog.querySelector('[role="alert"]');
-const title = dialog.querySelector('#connections-title');
-const list = dialog.querySelector('.provider-list');
-const panel = dialog.querySelector('.provider-panel');
-const addProvider = dialog.querySelector('[data-key="add-provider"]');
-const plugins = dialog.querySelector('.plugin-section');
-const pluginCards = dialog.querySelector('.plugin-cards');
 const attempts = new Map();
 const submitting = new Set();
-let state = { providers: [], plugins: null };
-let warned = false;
 const refresh = latest(loadLists, showLists);
-title.tabIndex = -1;
-plugins.querySelector('.section-chevron').append(icon('chevron'));
-addProvider.onclick = () => openProvider();
-dialog.querySelector('[data-key="add-plugin"]').onclick = () => openPlugin();
-dialog.addEventListener('cancel', (event) => {
-  if (panel.hidden) return;
-  event.preventDefault();
-  showList(panel.dataset.opener);
-});
-dialog.addEventListener('close', () => {
-  if (!dialog.open) showList();
-});
+let lists = null;
+let page = null;
+let previous = null;
+let notice = '';
+const failures = new Map();
 
-/** A key naming a list control by the connection it belongs to, which survives a redraw. */
-function controlKey(kind, ...parts) {
-  return [kind, ...parts.map(encodeURIComponent)].join(':');
+const titles = {
+  list: () => 'Providers',
+  provider: ({ name }) => name,
+  edit: ({ name }) => `Edit ${name}`,
+  new: () => 'Add provider',
+  plugin: ({ name }) => name,
+  upgrade: ({ name }) => `Upgrade ${name}`,
+  install: () => 'Add plugin',
+};
+
+/**
+ * Opens the providers page `route` in `container`, drawing it from the last lists while newer
+ * ones load. `onChange` is called when the page's title or header links change.
+ */
+export function openProviders(container, route, onChange) {
+  // The page this history entry was opened from, kept for when it is returned to.
+  if (history.state?.providersFrom === undefined)
+    history.replaceState({ ...history.state, providersFrom: previous }, '');
+  const current = {
+    route,
+    container,
+    onChange,
+    hash: location.hash,
+    from: history.state.providersFrom,
+    previous,
+    title: titles[route.page](route),
+    back: route.page !== 'list',
+    edit: '',
+    upgrade: '',
+    alert: node('p', 'error-text provider-alert'),
+  };
+  current.alert.setAttribute('role', 'alert');
+  showLine(current.alert, notice || (route.page === 'provider' && failures.get(route.name)) || '');
+  if (route.page === 'provider') failures.delete(route.name);
+  notice = '';
+  page = current;
+  container.signature = null;
+  container.replaceChildren();
+  setTimeout(() => {
+    if (page === current && !container.childElementCount)
+      container.append(node('p', 'role-notice', 'Loading…'));
+  }, 500);
+  if (lists && found(route)) draw(current);
+  load(current);
+  return current;
 }
 
-function element(tag, className, text) {
-  const item = document.createElement(tag);
-  item.className = className;
-  if (text) item.textContent = text;
-  return item;
+/** Leaves the open page, discarding its form and cancelling its confirmation. */
+export function closeProviders() {
+  previous = page?.hash ?? null;
+  page?.confirmation?.dialog.close();
+  page?.container.replaceChildren();
+  page = null;
 }
 
-function showError(error) {
-  errorText.textContent = error?.message || '';
-  errorText.hidden = !error;
-  warned = false;
-}
-
-/** The control on screen with the key of `control`, which a redraw may have replaced. */
-function onScreen(control) {
-  return control.isConnected
-    ? control
-    : list.querySelector(`[data-key="${CSS.escape(control.dataset.key)}"]`);
-}
-
-/** Clears sent text from its field on screen, unless the user has changed it since. */
-function clearSent(input, value) {
-  const field = onScreen(input);
-  if (field?.value === value) field.value = '';
-}
-
-/** Lets a list form be sent again, through its button on screen. */
-function release(button) {
-  submitting.delete(button.dataset.key);
-  const current = onScreen(button);
-  if (current) current.disabled = false;
-}
-
-/** Opens the dialog on the list, without a form or text left from when it was last open. */
-function showDialog() {
-  showList();
-  for (const input of cards.querySelectorAll('input')) input.value = '';
-  dialog.showModal();
-}
-
-button.onclick = async () => {
-  if (!cards.childElementCount) cards.append(element('p', 'connection-empty', 'Loading…'));
-  showDialog();
-  showError(null);
+async function load(current) {
   try {
     await refresh();
   } catch (error) {
-    cards.querySelector(':scope > .connection-empty')?.remove();
-    showError(error);
+    if (page !== current) return;
+    if (current.form) return;
+    if (current.drawn) showLine(current.alert, error.message);
+    else
+      renderRoleError(current.container, 'Could not load providers.', error.message, () => {
+        current.container.replaceChildren(node('p', 'role-notice', 'Loading…'));
+        load(current);
+      });
   }
-};
+}
 
 function loadLists() {
   return Promise.all([
@@ -144,218 +112,332 @@ function loadLists() {
 
 function showLists([{ data: providers }, { data: connections }, pluginList]) {
   const failed = pluginList instanceof Error;
-  state = { providers, plugins: failed ? null : pluginList };
-  const managed = !!state.plugins;
-  const keyed = () => list.querySelectorAll('[data-key]');
-  const restore = keepInput(keyed(), document.activeElement);
-  cards.replaceChildren(
-    ...providers.map((provider) => {
-      const card = element('section', 'provider-card');
-      const heading = element('h3', 'provider-heading', provider.name);
-      if (readable(provider)) heading.append(element('span', 'provider-plugin', provider.plugin));
-      card.append(heading);
-      if (provider.status === 'failed') card.append(failure(provider));
-      const items = connections.filter((connection) => connection.provider === provider.name);
-      card.append(...items.map(render));
-      if (!items.length && provider.status !== 'failed')
-        card.append(element('p', 'connection-empty', 'No sign-in required.'));
-      if (managed) card.append(providerActions(provider));
-      return card;
-    }),
-  );
-  if (!providers.length) cards.append(element('p', 'connection-empty', 'No providers configured.'));
-  addProvider.parentElement.hidden = !managed;
-  plugins.hidden = !managed;
-  if (managed) pluginCards.replaceChildren(...pluginList.map((plugin) => renderPlugin(plugin)));
-  restore(keyed());
-  if (failed) {
-    showError(new Error(`Could not load plugins. ${pluginList.message}`));
-    warned = true;
-  } else if (warned) showError(null);
+  lists = {
+    providers,
+    connections,
+    plugins: failed ? null : pluginList,
+    warning: failed ? `Could not load plugins. ${pluginList.message}` : '',
+  };
+  if (page) draw(page);
 }
 
-function failure({ error }) {
-  return element('p', 'error-text', error ? `Failed to load: ${error}` : 'Failed to load.');
-}
-
-function actionButton(label, key, onclick) {
-  const action = element('button', 'text-button', label);
-  action.type = 'button';
-  action.dataset.key = key;
-  action.onclick = onclick;
-  return action;
-}
-
-function providerActions(provider) {
-  const actions = element('div', 'connection-actions');
-  if (readable(provider))
-    actions.append(actionButton('Edit', `edit:${provider.name}`, () => openProvider(provider)));
-  actions.append(actionButton('Delete', `delete:${provider.name}`, () => confirmDelete(provider)));
-  return actions;
-}
-
-function renderPlugin(plugin) {
-  const card = element('section', 'connection-card');
-  const heading = element('div', 'connection-heading');
-  const installed = plugin.source === 'installed';
-  heading.append(
-    element('h4', '', plugin.name),
-    element(
-      'p',
-      'connection-account',
-      [installed ? 'Installed' : 'Bundled', installed && plugin.sha256?.slice(0, 12)]
-        .filter(Boolean)
-        .join(' · '),
-    ),
-  );
-  card.append(heading);
-  if (plugin.status === 'failed') card.append(failure(plugin));
-  if (installed) {
-    const actions = element('div', 'connection-actions');
-    const shadowed = state.plugins.some(
-      (entry) => entry.source === 'bundled' && entry.name === plugin.name,
+function found({ page: kind, name }) {
+  if (['provider', 'edit'].includes(kind))
+    return lists.providers.some((provider) => provider.name === name);
+  if (kind === 'plugin')
+    return providerGroups(lists.providers, lists.plugins ?? []).some(
+      (group) => group.name === name,
     );
-    if (!shadowed)
-      actions.append(actionButton('Upgrade', `upgrade:${plugin.name}`, () => openPlugin(plugin)));
-    if (shadowed || !pluginInUse(plugin.name, state.providers))
-      actions.append(actionButton('Remove', `remove:${plugin.name}`, () => confirmRemove(plugin)));
-    card.append(actions);
+  if (kind === 'upgrade') return !!lists.plugins?.some((plugin) => plugin.name === name);
+  return true;
+}
+
+function draw(current) {
+  if (current.form) {
+    // A form drawn from earlier lists can't be sent once Fleet says it can't manage plugins.
+    if (lists.plugins || lists.warning) return;
+    current.form.inert = true;
+    showLine(current.alert, 'This Fleet can’t change plugins or providers.');
+    return;
   }
-  return card;
-}
-
-function focusKey(key) {
-  const target = key && dialog.querySelector(`[data-key="${CSS.escape(key)}"]`);
-  if (target?.getClientRects().length) target.focus();
-  else if (!addProvider.parentElement.hidden) addProvider.focus();
-  else title.focus();
-}
-
-function showList(key) {
-  const opened = !panel.hidden;
-  panel.hidden = true;
-  panel.replaceChildren();
-  list.hidden = false;
-  title.textContent = 'Providers';
-  if (opened && dialog.open) focusKey(key);
-}
-
-function showPanel(heading, opener, render) {
-  showError(null);
-  list.hidden = true;
-  panel.hidden = false;
-  panel.dataset.opener = opener;
-  title.textContent = heading;
-  render(panel);
-  dialog.scrollTop = 0;
-  const field = panel.querySelector('input, select, textarea');
-  if (field && matchMedia('(pointer: fine)').matches) field.focus();
-  else title.focus();
-}
-
-async function changed(key, message) {
-  showList();
-  const focused = document.activeElement;
-  try {
-    await refresh();
-    if (message) showError(new Error(message));
-  } catch (error) {
-    showError(error);
-  }
-  const active = document.activeElement;
-  const moved =
-    active !== document.body &&
-    active !== focused &&
-    (active.dataset.key === undefined || active.dataset.key !== focused.dataset?.key);
-  if (!moved) focusKey(key);
-}
-
-/** Runs a form's completion only while that form is open, and otherwise just updates the list. */
-function current(form, action) {
-  return (...args) => (form.isConnected ? action(...args) : refresh().catch(() => {}));
-}
-
-function openProvider(provider, message) {
-  const opener = provider ? `edit:${provider.name}` : 'add-provider';
-  let form;
-  showPanel(provider ? `Edit ${provider.name}` : 'Add provider', opener, (container) => {
-    form = renderProviderForm(container, {
-      provider,
-      plugins: state.plugins,
-      providers: state.providers,
-      message,
-      onCancel: () => showList(opener),
-      onSaved: (name) => current(form, changed)(`edit:${name}`),
-      onConflict: () => reloadProvider(form, provider.name),
+  const { route, container } = current;
+  const first = !current.drawn;
+  current.drawn = true;
+  const managed = !!lists.plugins;
+  const groups = providerGroups(lists.providers, lists.plugins ?? []);
+  const provider = lists.providers.find((entry) => entry.name === route.name);
+  const group = groups.find((entry) => entry.name === route.name);
+  if (route.page === 'list') {
+    if (lists.warning) {
+      showLine(current.alert, lists.warning);
+      current.warned = true;
+    } else if (current.warned) {
+      showLine(current.alert, '');
+      current.warned = false;
+    }
+    redraw(container, JSON.stringify([lists.providers, lists.connections, lists.plugins]), () => [
+      current.alert,
+      ...renderProviderList({ groups, connections: lists.connections, managed }),
+    ]);
+  } else if (route.page === 'provider') {
+    if (!provider) return missing(current, 'This provider could not be found.');
+    drawProvider(current, provider, managed);
+    current.edit = managed && readable(provider) ? `${providerHref(provider.name)}/edit` : '';
+  } else if (route.page === 'plugin') {
+    if (!group) return missing(current, 'This plugin could not be found.');
+    const [plugin] = group.plugins;
+    const names = group.providers.map((entry) => entry.name);
+    const connections = lists.connections.filter((entry) => names.includes(entry.provider));
+    redraw(container, JSON.stringify([group, connections, managed]), () => {
+      const [header, ...rest] = renderPluginPage(group, {
+        connections,
+        inUse: pluginInUse(group.name, lists.providers),
+        onRemove: (entry, key) => confirmRemove(current, entry, key),
+      });
+      return [header, current.alert, ...rest];
     });
+    current.upgrade =
+      managed && plugin?.source === 'installed' ? `${pluginHref(group.name)}/upgrade` : '';
+  } else if (!managed) {
+    return missing(current, 'This Fleet can’t change plugins or providers.');
+  } else if (route.page === 'edit') {
+    if (!provider || !readable(provider)) return missing(current, 'This provider can’t be edited.');
+    showProviderForm(current, provider);
+  } else if (route.page === 'new') {
+    const plugin = route.plugin && lists.plugins.find((entry) => entry.name === route.plugin);
+    if (route.plugin && plugin?.status !== 'loaded')
+      return missing(current, `${route.plugin} isn’t loaded, so it can’t have new providers.`);
+    showProviderForm(current);
+  } else if (route.page === 'upgrade') {
+    if (group?.plugins[0]?.source !== 'installed')
+      return missing(current, 'Only installed plugins can be upgraded.');
+    showPluginForm(current, group.plugins[0]);
+  } else showPluginForm(current);
+  current.onChange();
+  if (first) focusPage(current);
+}
+
+/** Replaces `container`'s content when its data changed, keeping focus on the same control. */
+function redraw(container, signature, build) {
+  if (container.signature === signature) return;
+  container.signature = signature;
+  const active = container.contains(document.activeElement) && document.activeElement;
+  const key = active && (active.dataset.key || active.getAttribute('href'));
+  container.replaceChildren(...build());
+  if (key) controlFor(container, key)?.focus({ preventScroll: true });
+}
+
+function controlFor(container, key) {
+  return [...container.querySelectorAll('[data-key], a[href]')].find(
+    (control) => (control.dataset.key || control.getAttribute('href')) === key,
+  );
+}
+
+function missing(current, message) {
+  current.regions = null;
+  current.edit = '';
+  current.upgrade = '';
+  current.container.signature = null;
+  current.container.replaceChildren(node('p', 'role-notice', message));
+  current.onChange();
+}
+
+/** Puts focus on the page unless the user has moved it, as Roles does. */
+function focusPage(current) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active.getClientRects().length) return;
+  const { container, route, previous } = current;
+  const field = current.form && container.querySelector('input, select, textarea');
+  const target =
+    route.page === 'list'
+      ? previous && controlFor(container, previous)
+      : field && matchMedia('(pointer: fine)').matches
+        ? field
+        : container.querySelector('h1');
+  target?.focus({ preventScroll: true });
+  if (route.page === 'list') target?.scrollIntoView({ block: 'nearest' });
+}
+
+/**
+ * Leaves for `hash`. Going back when the page came from there keeps the history as if the page
+ * had not been opened.
+ */
+function leave(hash, message = '') {
+  notice = message;
+  if (page?.from === hash) history.back();
+  else location.replace(hash);
+}
+
+function drawProvider(current, provider, managed) {
+  if (!current.regions) {
+    current.regions = {
+      top: node('div', 'provider-region'),
+      cards: node('section', 'role-section provider-connections'),
+      details: node('div', 'provider-region'),
+    };
+    current.regions.cards.append(node('h2', 'role-section-heading', 'Sign-in'));
+    const { top, cards, details } = current.regions;
+    current.container.replaceChildren(top, current.alert, cards, details);
+  }
+  const { top, cards, details } = current.regions;
+  const signature = JSON.stringify([provider, managed]);
+  redraw(top, signature, () => renderProviderTop(provider));
+  drawCards(
+    cards,
+    lists.connections.filter((connection) => connection.provider === provider.name),
+  );
+  redraw(details, signature, () =>
+    renderProviderDetails(provider, { managed, onDelete: () => confirmDelete(current, provider) }),
+  );
+}
+
+/** Updates the connection cards, replacing only those whose connection or sign-in changed. */
+function drawCards(section, connections) {
+  section.hidden = !connections.length;
+  const old = new Map(
+    [...section.querySelectorAll(':scope > .connection-card')].map((card) => [
+      card.dataset.id,
+      card,
+    ]),
+  );
+  const keyed = () => section.querySelectorAll('[data-key]');
+  const restore = keepInput(keyed(), document.activeElement);
+  const keep = new Set();
+  let position = section.firstElementChild.nextElementSibling;
+  for (const connection of connections) {
+    const attempt = attempts.get(connection.id);
+    const signature = JSON.stringify([connection, attempt]);
+    let card = old.get(connection.id);
+    if (card?.signature !== signature) {
+      const next = render(connection);
+      next.dataset.id = connection.id;
+      next.signature = signature;
+      if (card === position) position = next;
+      card?.replaceWith(next);
+      card = next;
+    }
+    keep.add(card);
+    if (card !== position) section.insertBefore(card, position);
+    position = card.nextElementSibling;
+  }
+  for (const card of old.values()) if (!keep.has(card)) card.remove();
+  restore(keyed());
+}
+
+/** A key naming a card's control by its connection, which survives a redraw. */
+function controlKey(kind, ...parts) {
+  return [kind, ...parts.map(encodeURIComponent)].join(':');
+}
+
+/** The control on screen with the key of `control`, which a redraw may have replaced. */
+function onScreen(control) {
+  return control.isConnected
+    ? control
+    : page?.container.querySelector(`[data-key="${CSS.escape(control.dataset.key)}"]`);
+}
+
+/** Clears sent text from its field on screen, unless the user has changed it since. */
+function clearSent(input, value) {
+  const field = onScreen(input);
+  if (field?.value === value) field.value = '';
+}
+
+/** Lets a card's form be sent again, through its button on screen. */
+function release(button) {
+  submitting.delete(button.dataset.key);
+  const current = onScreen(button);
+  if (current) current.disabled = false;
+}
+
+/**
+ * Shows an error on the open page. A provider's error shows only on its page, and is kept for
+ * when the page opens next if it is not open.
+ */
+function showError(error, provider) {
+  if (provider && (page?.route.page !== 'provider' || page.route.name !== provider)) {
+    if (error) failures.set(provider, error.message);
+    else failures.delete(provider);
+  } else if (page) showLine(page.alert, error?.message || '');
+}
+
+function showLine(line, message) {
+  line.textContent = message;
+  line.hidden = !message;
+}
+
+function formPage(current, title) {
+  const container = node('div');
+  current.container.signature = null;
+  current.container.replaceChildren(pageHeader(title), current.alert, container);
+  return container;
+}
+
+/** Whether `form` is the one on screen, so its results may act on the page. */
+function showing(form) {
+  return !!form && page?.form === form;
+}
+
+function showProviderForm(current, provider, message) {
+  const opener = provider
+    ? providerHref(provider.name)
+    : current.route.plugin
+      ? pluginHref(current.route.plugin)
+      : '#providers';
+  let form;
+  form = renderProviderForm(formPage(current, current.title), {
+    provider,
+    plugins: lists.plugins,
+    providers: lists.providers,
+    selected: current.route.plugin,
+    message,
+    onCancel: () => leave(opener),
+    onSaved: (name) => {
+      if (!showing(form)) refresh().catch(() => {});
+      else if (provider) leave(opener);
+      else location.replace(providerHref(name));
+    },
+    onConflict: () => reloadProvider(current, form, provider.name),
   });
+  current.form = form;
 }
 
 /** Reloads after a conflict, and acts only if `form` is still open once the lists are newest. */
-async function reloadProvider(form, name) {
+async function reloadProvider(current, form, name) {
   try {
     await refresh();
   } catch (error) {
-    if (!form.isConnected) return;
-    showList(`edit:${name}`);
-    showError(error);
+    if (showing(form)) leave(providerHref(name), error.message);
     return;
   }
-  if (!form.isConnected) return;
-  const provider = state.providers.find((entry) => entry.name === name);
-  if (!state.plugins) showList(`edit:${name}`);
-  else if (provider && readable(provider))
-    openProvider(
+  if (!showing(form)) return;
+  const provider = lists.providers.find((entry) => entry.name === name);
+  if (!lists.plugins) leave(providerHref(name));
+  else if (provider && readable(provider)) {
+    showProviderForm(
+      current,
       provider,
       'This provider changed elsewhere and was reloaded. Review it and save again.',
     );
-  else if (provider) {
-    showList(`delete:${name}`);
-    showError(new Error(`${name} changed elsewhere and can’t be read.`));
-  } else {
-    showList('add-provider');
-    showError(new Error(`${name} was deleted elsewhere.`));
-  }
+    focusPage(current);
+  } else if (provider) leave(providerHref(name), `${name} changed elsewhere and can’t be read.`);
+  else leave('#providers', `${name} was deleted elsewhere.`);
 }
 
-function openPlugin(plugin, message) {
-  const opener = plugin ? `upgrade:${plugin.name}` : 'add-plugin';
+function showPluginForm(current, plugin, message) {
+  const opener = plugin ? pluginHref(plugin.name) : '#providers';
   let form;
-  showPanel(plugin ? `Upgrade ${plugin.name}` : 'Add plugin', opener, (container) => {
-    form = renderPluginForm(container, {
-      plugin,
-      message,
-      onCancel: () => showList(opener),
-      onSaved: (name) => current(form, changed)(`upgrade:${name}`),
-      onConflict: (conflict) => reloadPlugin(form, plugin.name, conflict),
-    });
+  form = renderPluginForm(formPage(current, current.title), {
+    plugin,
+    message,
+    onCancel: () => leave(opener),
+    onSaved: (name) => {
+      if (!showing(form)) refresh().catch(() => {});
+      else if (plugin) leave(opener);
+      else location.replace(pluginHref(name));
+    },
+    onConflict: (conflict) => reloadPlugin(current, form, plugin.name, conflict),
   });
+  current.form = form;
 }
 
-async function reloadPlugin(form, name, message) {
+async function reloadPlugin(current, form, name, message) {
   try {
     await refresh();
   } catch (error) {
-    if (!form.isConnected) return;
-    showList(`upgrade:${name}`);
-    showError(error);
+    if (showing(form)) leave(pluginHref(name), error.message);
     return;
   }
-  if (!form.isConnected) return;
-  const plugin = state.plugins?.find((entry) => entry.name === name);
-  if (plugin?.source === 'installed') openPlugin(plugin, message);
-  else if (state.plugins) {
-    showList('add-plugin');
-    showError(new Error(`${name} was removed elsewhere.`));
-  } else {
-    showList(`upgrade:${name}`);
-    showError(new Error(message));
-  }
+  if (!showing(form)) return;
+  const plugin = lists.plugins?.find((entry) => entry.name === name);
+  if (plugin?.source === 'installed') {
+    showPluginForm(current, plugin, message);
+    focusPage(current);
+  } else if (lists.plugins) leave('#providers', `${name} was removed elsewhere.`);
+  else leave(pluginHref(name), message);
 }
 
-function confirm(key, { title, description, label, busyLabel, action, after, conflict }) {
-  let next = key;
-  const confirmation = renderConfirmation(dialog, {
+function confirm(current, key, { title, description, label, busyLabel, action, conflict }) {
+  const confirmation = renderConfirmation(document.body, {
     title,
     description,
     label,
@@ -363,80 +445,83 @@ function confirm(key, { title, description, label, busyLabel, action, after, con
       confirmation.update({ label: busyLabel, busy: true });
       try {
         await action();
-        next = after;
-        confirmation.dialog.close();
-        await changed(next);
       } catch (error) {
         if (error.status !== 412) {
           confirmation.update({ label, message: error.message });
           return;
         }
         confirmation.dialog.close();
-        await changed(key, conflict);
+        const failed = await refresh().then(
+          () => '',
+          (failure) => ` Could not load the current version. ${failure.message}`,
+        );
+        if (page === current) showLine(current.alert, conflict + failed);
+        return;
       }
+      confirmation.dialog.close();
+      if (page === current) leave('#providers');
     },
   });
+  current.confirmation = confirmation;
   confirmation.dialog.onclose = () => {
     confirmation.dialog.remove();
-    focusKey(next);
+    if (page === current) controlFor(current.container, key)?.focus();
   };
 }
 
-function confirmDelete(provider) {
-  confirm(`delete:${provider.name}`, {
+function confirmDelete(current, provider) {
+  confirm(current, `delete:${provider.name}`, {
     title: `Delete ${provider.name}?`,
     description:
       'Its saved sign-ins are deleted too. Roles that use it stop working until it is recreated.',
     label: 'Delete provider',
     busyLabel: 'Deleting…',
     action: () => deleteProvider(provider.name, provider.version),
-    after: 'add-provider',
     conflict: `${provider.name} changed elsewhere. Check it before deleting it.`,
   });
 }
 
-function confirmRemove(plugin) {
-  confirm(`remove:${plugin.name}`, {
+function confirmRemove(current, plugin, key) {
+  confirm(current, key, {
     title: `Remove ${plugin.name}?`,
     description: 'Providers can no longer be created from it.',
     label: 'Remove plugin',
     busyLabel: 'Removing…',
     action: () => removePlugin(plugin.name, plugin.version),
-    after: 'add-plugin',
     conflict: `${plugin.name} changed elsewhere. Check it before removing it.`,
   });
 }
 
 function render(connection) {
-  const card = element('section', 'connection-card');
-  const heading = element('div', 'connection-heading');
+  const card = node('section', 'connection-card');
+  const heading = node('div', 'connection-heading');
   heading.append(
-    element('h4', '', connection.title),
-    element(
+    node('h4', '', connection.title),
+    node(
       'p',
       'connection-account',
       connection.connected ? connection.email || 'Connected' : 'Not connected',
     ),
   );
   card.append(heading);
-  if (connection.description) card.append(element('p', '', connection.description));
+  if (connection.description) card.append(node('p', '', connection.description));
 
   if (connection.connected) {
-    const actions = element('div', 'connection-actions');
+    const actions = node('div', 'connection-actions');
     if (connection.manage_url?.startsWith('https://')) {
-      const manage = element('a', 'text-button', 'Manage connection');
+      const manage = node('a', 'text-button', 'Manage connection');
       manage.href = connection.manage_url;
       manage.target = '_blank';
       manage.rel = 'noopener noreferrer';
       manage.dataset.key = controlKey('manage', connection.id);
       actions.append(manage);
     }
-    const signOut = element('button', 'text-button', 'Sign out');
+    const signOut = node('button', 'text-button', 'Sign out');
     signOut.type = 'button';
     signOut.dataset.key = controlKey('sign-out', connection.id);
     signOut.onclick = async () => {
       signOut.disabled = true;
-      showError(null);
+      showError(null, connection.provider);
       try {
         const { data } = await request(
           `/connections/${encodeURIComponent(connection.id)}/credential`,
@@ -449,10 +534,11 @@ function render(connection) {
             new Error(
               'Signed out locally. Remote revocation could not be confirmed. You can disconnect the app in your provider’s settings.',
             ),
+            connection.provider,
           );
       } catch (error) {
         signOut.disabled = false;
-        showError(error);
+        showError(error, connection.provider);
       }
     };
     actions.append(signOut);
@@ -460,25 +546,25 @@ function render(connection) {
   }
   const attempt = attempts.get(connection.id);
   const { note, methods } = signInChoices(connection);
-  if (note) card.append(element('p', '', note));
+  if (note) card.append(node('p', '', note));
   for (const method of methods) {
     if (method.kind === 'oauth') {
       const starting = attempt?.method === method.name && !attempt.url;
-      const signIn = element('button', 'primary-button', starting ? 'Connecting…' : method.title);
+      const signIn = node('button', 'primary-button', starting ? 'Connecting…' : method.title);
       signIn.disabled = Boolean(attempt);
       signIn.dataset.key = controlKey('sign-in', connection.id, method.name);
       signIn.onclick = () => authorize(connection, method, signIn);
       card.append(signIn);
     } else if (method.kind === 'api_key') {
-      const form = element('form', 'connection-key');
-      const key = element('input', '');
+      const form = node('form', 'connection-key');
+      const key = node('input', '');
       key.type = 'password';
       key.placeholder = 'API key';
       key.autocomplete = 'off';
       key.required = true;
       key.setAttribute('aria-label', `${connection.title} API key`);
       key.dataset.key = controlKey('api-key', connection.id, method.name);
-      const save = element('button', 'primary-button', method.title);
+      const save = node('button', 'primary-button', method.title);
       save.type = 'submit';
       save.dataset.key = controlKey('save-key', connection.id, method.name);
       save.disabled = submitting.has(save.dataset.key);
@@ -488,7 +574,7 @@ function render(connection) {
         const value = key.value;
         submitting.add(save.dataset.key);
         save.disabled = true;
-        showError(null);
+        showError(null, connection.provider);
         try {
           await request(`/connections/${encodeURIComponent(connection.id)}/credential`, {
             method: 'PUT',
@@ -499,15 +585,15 @@ function render(connection) {
           await refresh();
         } catch (error) {
           release(save);
-          showError(error);
+          showError(error, connection.provider);
         }
       };
       card.append(form);
     }
   }
   if (attempt?.url && connection.methods.some((entry) => entry.name === attempt.method)) {
-    card.append(element('p', '', attemptText(attempt)));
-    const link = element('a', 'text-button', 'Open sign-in page');
+    card.append(node('p', '', attemptText(attempt)));
+    const link = node('a', 'text-button', 'Open sign-in page');
     link.id = `sign-in-${attempt.id}`;
     link.dataset.key = controlKey('sign-in-page', connection.id, attempt.id);
     link.href = attempt.url;
@@ -516,7 +602,7 @@ function render(connection) {
     card.append(link);
     if (offersPaste(attempt)) {
       card.append(
-        element(
+        node(
           'p',
           '',
           'If the sign-in page can’t reach Fleet, paste the address it finished on here.',
@@ -529,15 +615,15 @@ function render(connection) {
 }
 
 function paste(connection, attempt) {
-  const form = element('form', 'connection-key');
-  const address = element('input', '');
+  const form = node('form', 'connection-key');
+  const address = node('input', '');
   address.type = 'url';
   address.placeholder = 'Sign-in page address';
   address.autocomplete = 'off';
   address.required = true;
   address.setAttribute('aria-label', `${connection.title} sign-in address`);
   address.dataset.key = controlKey('sign-in-address', connection.id, attempt.id);
-  const finish = element('button', 'primary-button', 'Finish sign-in');
+  const finish = node('button', 'primary-button', 'Finish sign-in');
   finish.type = 'submit';
   finish.dataset.key = controlKey('finish-sign-in', connection.id, attempt.id);
   finish.disabled = submitting.has(finish.dataset.key);
@@ -547,7 +633,7 @@ function paste(connection, attempt) {
     const value = address.value;
     submitting.add(finish.dataset.key);
     finish.disabled = true;
-    showError(null);
+    showError(null, connection.provider);
     try {
       await request(
         `/connections/${encodeURIComponent(connection.id)}/authorizations/${encodeURIComponent(attempt.id)}/callback`,
@@ -555,7 +641,7 @@ function paste(connection, attempt) {
       );
       clearSent(address, value);
     } catch (error) {
-      showError(error);
+      showError(error, connection.provider);
     } finally {
       release(finish);
     }
@@ -568,22 +654,23 @@ async function authorize(connection, method, signIn) {
   attempts.set(connection.id, attempt);
   signIn.disabled = true;
   if (method.resource) signIn.textContent = 'Connecting…';
-  showError(null);
+  showError(null, connection.provider);
   try {
     if (method.resource) await refresh();
     Object.assign(attempt, await startAuthorization(connection, method));
     await refresh();
-    if (method.resource && !dialog.contains(document.activeElement))
-      document.getElementById(`sign-in-${attempt.id}`)?.focus();
+    const active = document.activeElement;
+    const moved = active !== document.body && active?.dataset.key !== signIn.dataset.key;
+    if (method.resource && !moved) document.getElementById(`sign-in-${attempt.id}`)?.focus();
     await poll(connection, attempt);
   } catch (error) {
-    if (attempts.get(connection.id) === attempt) showError(error);
+    if (attempts.get(connection.id) === attempt) showError(error, connection.provider);
   } finally {
     if (attempt.id) localStorage.removeItem(`fleet-oauth:${attempt.id}`);
     if (attempts.get(connection.id) === attempt) attempts.delete(connection.id);
     signIn.disabled = false;
     signIn.textContent = method.title;
-    await refresh().catch(showError);
+    await refresh().catch((error) => showError(error, connection.provider));
   }
 }
 
@@ -600,10 +687,7 @@ async function poll(connection, attempt) {
     );
     if (data.status === 'failed')
       throw new Error(data.error || 'Sign-in failed. Please try again.');
-    if (data.status === 'complete') {
-      if (!dialog.open) showDialog();
-      return;
-    }
+    if (data.status === 'complete') return;
   }
   throw new Error('Sign-in expired. Please try again.');
 }
