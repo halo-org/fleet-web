@@ -1,5 +1,5 @@
 import { fieldGroup } from './parameter-groups.js';
-import { node, icon, copyButton, renderConfirmation } from './render.js';
+import { node, icon, copyButton, markdown, renderConfirmation } from './render.js';
 import { fieldSettings, settingsSchema } from './role-editor.js';
 import { targetPath, targetValue } from './role-targets.js';
 import { lookUpTools } from './role-tools.js';
@@ -486,9 +486,15 @@ function promptSection(prompt) {
   const heading = node('div', 'role-section-heading');
   heading.append(node('h2', '', 'System prompt'));
   if (prompt) heading.append(copyButton(prompt, 'Copy system prompt'));
-  const text = node('pre', 'role-prompt', prompt);
-  text.tabIndex = 0;
+  if (!prompt) {
+    element.append(heading, node('p', 'role-empty', 'No system prompt'));
+    return element;
+  }
+  // A preview of what the model reads. Copying gives the prompt as written.
+  const text = markdown(prompt, { literal: true });
+  text.classList.add('role-prompt');
+  text.setAttribute('role', 'region');
   text.setAttribute('aria-label', 'System prompt');
-  element.append(heading, prompt ? text : node('p', 'role-empty', 'No system prompt'));
+  element.append(heading, text);
   return element;
 }

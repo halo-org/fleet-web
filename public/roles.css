@@ -693,7 +693,6 @@ summary.role-line:active {
 .role-details > * + * {
   margin-top: 6px;
 }
-.role-prompt,
 .role-error pre {
   margin: 0 -14px;
   padding: 10px 14px;
@@ -706,6 +705,36 @@ summary.role-line:active {
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* A system prompt reads as written: a card of Markdown at the size of the page's rows. */
+.role-prompt {
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 1px 2px #0000000a;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.role-prompt :is(h3, h4, h5, h6) {
+  margin: 1.2em 0 0.4em;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.role-prompt h3 {
+  font-size: 15px;
+}
+.role-prompt p {
+  margin: 0 0 0.75em;
+}
+.role-prompt .code-block {
+  margin: 10px 0;
+}
+.role-prompt pre {
+  padding: 10px 12px;
+  border-radius: var(--radius);
 }
 .role-prose,
 .role-field {
