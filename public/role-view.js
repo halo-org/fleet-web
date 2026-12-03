@@ -1,6 +1,9 @@
+import { fieldGroup } from './parameter-groups.js';
 import { node, icon, copyButton, renderConfirmation } from './render.js';
+import { fieldSettings, settingsSchema } from './role-editor.js';
 import { targetPath, targetValue } from './role-targets.js';
 import { lookUpTools } from './role-tools.js';
+import { parameterField } from './roles.js';
 import { schemaSummary } from './schema.js';
 import { maxTitleLength } from './titles.js';
 import { renderValue } from './value-view.js';
@@ -135,8 +138,8 @@ export function renderRoleEditor(container, edit, actions) {
     description: textarea('description', 2),
     hidden: input('hidden', 'checkbox', 'parameter-toggle'),
     system_prompt: textarea('system_prompt', 12, 'role-editor-prompt'),
-    settings: textarea('settings', 14, 'parameter-json'),
   };
+  const settings = settingsFields(edit);
   if (controls.name) {
     controls.name.required = true;
     controls.name.autocapitalize = 'none';
@@ -144,14 +147,14 @@ export function renderRoleEditor(container, edit, actions) {
   }
   controls.title.maxLength = maxTitleLength;
   controls.description.maxLength = 2000;
-  controls.settings.spellcheck = false;
   for (const [key, control] of Object.entries(controls)) {
     if (!control) continue;
     if (control.type === 'checkbox') control.checked = edit.fields[key];
     else control.value = edit.fields[key];
   }
   const fields = node('fieldset', 'role-editor-fields');
-  fields.append(
+  const details = node('div', 'field-list');
+  details.append(
     ...[
       controls.name &&
         editorField('Name', controls.name, 'Letters, digits, - and _. It cannot be changed later.'),
@@ -162,20 +165,29 @@ export function renderRoleEditor(container, edit, actions) {
         controls.hidden,
         'Hidden roles stay usable by name but are not offered for new agents.',
       ),
-      editorField('System prompt', controls.system_prompt),
-      editorField(
-        'Settings',
-        controls.settings,
-        'Model, tools, toolkits, workspace, parameters and compaction as JSON.',
-      ),
     ].filter(Boolean),
   );
-  form.addEventListener('input', () => {
+  const prompt = node('div', 'field-sections');
+  prompt.append(editorField('System prompt', controls.system_prompt));
+  fields.append(details, prompt, settings.element);
+  const onInput = () => {
     for (const [key, control] of Object.entries(controls))
       if (control) edit.fields[key] = control.type === 'checkbox' ? control.checked : control.value;
+    settings.keep();
     actions.onInput();
-  });
-  form.onsubmit = actions.onSubmit;
+  };
+  form.addEventListener('input', onInput);
+  // Resetting a field and removing an entry change the role without typing.
+  form.addEventListener('change', onInput);
+  form.onsubmit = (event) => {
+    try {
+      settings.check();
+    } catch (error) {
+      event.preventDefault();
+      return update(error.message);
+    }
+    actions.onSubmit(event);
+  };
 
   const error = node('p', 'error-text');
   error.setAttribute('role', 'alert');
@@ -214,6 +226,75 @@ export function renderRoleEditor(container, edit, actions) {
   };
   update();
   return { title, save, reload, remove, update };
+}
+
+/**
+ * The role's model, tools, toolkits, workspace, parameters and compaction, each with fields.
+ * **Edit as JSON** shows them as one JSON object instead, for what the fields cannot hold.
+ * `edit.fields.settings` holds the JSON either way, so drafts and saving see one thing.
+ */
+function settingsFields(edit) {
+  const element = node('div', 'role-settings');
+  const content = node('div');
+  const json = textarea('settings', 14, 'parameter-json');
+  json.spellcheck = false;
+  const whole = node('div', 'field-sections');
+  whole.append(editorField('Settings', json));
+  const problem = node('p', 'error-text');
+  problem.setAttribute('role', 'alert');
+  const toggle = textButton('', () => show(!group));
+  toggle.classList.add('role-settings-toggle');
+  element.append(content, problem, toggle);
+  let group = null;
+
+  const report = (message = '') => {
+    problem.textContent = message;
+    problem.hidden = !message;
+  };
+  const read = (quiet) => JSON.stringify(fieldSettings(group.read(quiet)), null, 2);
+  const parse = () => {
+    const value = JSON.parse(edit.fields.settings);
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      throw new Error('They must be a JSON object.');
+    return value;
+  };
+  /** Shows the fields or the JSON. Each is left only once the other can show what it holds. */
+  function show(fields) {
+    report();
+    let value;
+    try {
+      if (group) edit.fields.settings = read();
+      else if (fields) value = parse();
+    } catch (error) {
+      report(group ? error.message : `The settings cannot be shown as fields. ${error.message}`);
+      if (content.childElementCount) return;
+      fields = false;
+    }
+    group = fields ? fieldGroup(settingsSchema, value, 'role-settings', parameterField) : null;
+    group?.element.classList.add('field-sections');
+    json.value = edit.fields.settings;
+    toggle.textContent = group ? 'Edit as JSON' : 'Edit as fields';
+    content.replaceChildren(group?.element || whole);
+  }
+  show(true);
+  return {
+    element,
+    /** Keeps what the fields hold in the draft. Settings not yet complete keep their last state. */
+    keep() {
+      if (!group) edit.fields.settings = json.value;
+      else
+        try {
+          edit.fields.settings = read(true);
+        } catch {
+          /* A field is still being filled in. */
+        }
+    },
+    /** Reads the fields for saving, reporting the first that cannot be read. */
+    check() {
+      report();
+      if (group) edit.fields.settings = read();
+    },
+  };
 }
 
 export function renderRoleDelete(container, edit, title, onConfirm) {

@@ -23,9 +23,11 @@ export function fieldGroup(schema, value, prefix, field) {
   element.append(...fields.map((entry) => entry.element));
   return {
     element,
-    read: () =>
+    read: (quiet) =>
       Object.fromEntries(
-        fields.map((entry) => [entry.name, entry.read()]).filter(([, read]) => read !== undefined),
+        fields
+          .map((entry) => [entry.name, entry.read(quiet)])
+          .filter(([, read]) => read !== undefined),
       ),
   };
 }
@@ -110,20 +112,23 @@ export function fieldEntries({ schema, title, named, prefix, field }) {
       for (const [name, value] of pairs) append(name, value);
     },
     /** The entries as `[name, value]` pairs. Names must be given and differ. */
-    read() {
+    read(quiet) {
       const names = new Set();
       for (const entry of entries) entry.input?.setCustomValidity('');
       return entries.map((entry, index) => {
         const name = entry.input?.value.trim();
         if (named && (!name || names.has(name))) {
-          entry.input.setCustomValidity(name ? 'This name is used twice.' : 'Enter a name.');
-          entry.input.reportValidity();
-          entry.input.focus();
-          throw Object.assign(new Error(entry.input.validationMessage), { reported: true });
+          const message = name ? 'This name is used twice.' : 'Enter a name.';
+          if (!quiet) {
+            entry.input.setCustomValidity(message);
+            entry.input.reportValidity();
+            entry.input.focus();
+          }
+          throw Object.assign(new Error(message), { reported: true });
         }
         names.add(name);
         try {
-          return [name, entry.read()];
+          return [name, entry.read(quiet)];
         } catch (error) {
           // The field at fault has reported it. The entry says which one it is in.
           error.message = `${title} ${named ? name : index + 1}: ${error.message}`;

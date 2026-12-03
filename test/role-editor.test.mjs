@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RoleEdit, roleDefinition, roleFields } from '../public/role-editor.js';
+import {
+  RoleEdit,
+  fieldSettings,
+  roleDefinition,
+  roleFields,
+  settingsSchema,
+} from '../public/role-editor.js';
+import { fieldKind } from '../public/schema.js';
 
 const role = {
   name: 'reviewer',
@@ -151,4 +158,71 @@ test('a role that is already gone counts as deleted', async (context) => {
   await new RoleEdit(role).delete();
 
   assert.equal(responses.length, 0);
+});
+
+test('every setting Fleet stores has fields, apart from free configuration', () => {
+  const settings = {
+    model: { name: 'work:model', config: { effort: 'high' } },
+    tools: { read: { name: 'tools:read', config: {} }, run: { name: 'tools:bash', hidden: true } },
+    toolkits: { linear: { name: 'mcp:default', config: {} } },
+    workspace: { name: 'sprites:default', id: '42', config: {} },
+    parameters: {
+      effort: {
+        title: 'Effort',
+        schema: { type: 'string' },
+        target: { type: 'tool', tool: 'read', path: ['limits', 'effort'] },
+      },
+    },
+    compaction: { threshold: 50000, instructions: 'Keep decisions.' },
+  };
+  const kinds = Object.fromEntries(
+    Object.entries(settings).map(([key, value]) => [
+      key,
+      fieldKind(settingsSchema.properties[key], value),
+    ]),
+  );
+  assert.deepEqual(kinds, {
+    model: 'group',
+    tools: 'map',
+    toolkits: 'map',
+    workspace: 'group',
+    parameters: 'map',
+    compaction: 'group',
+  });
+  const { target, schema } = settingsSchema.properties.parameters.additionalProperties.properties;
+  assert.equal(fieldKind(target, settings.parameters.effort.target), 'group');
+  assert.equal(fieldKind(target.properties.path, ['limits', 'effort']), 'lines');
+  // A parameter's schema and a provider's configuration have no shape Fleet describes.
+  assert.equal(fieldKind(schema, { type: 'string' }), 'json');
+  assert.equal(fieldKind(settingsSchema.properties.model.properties.config, {}), 'json');
+});
+
+test('settings from the fields are made fit to send', () => {
+  const model = { name: 'work:model' };
+  const target = (value) => fieldSettings({ model, parameters: { p: { target: value } } });
+  assert.deepEqual(
+    target({ type: 'model', tool: 'read', toolkit: 'linear', path: ['effort'] }).parameters.p.target,
+    { type: 'model', path: ['effort'] },
+  );
+  assert.deepEqual(
+    target({ type: 'toolkit', tool: 'read', toolkit: 'linear', path: [] }).parameters.p.target,
+    { type: 'toolkit', toolkit: 'linear', path: [] },
+  );
+  assert.throws(() => target({ type: 'tool', path: ['limit'] }), /Enter the tool it sets/);
+  assert.throws(() => fieldSettings({ model: { name: '' } }), /Model: Name: Enter a value/);
+  assert.deepEqual(fieldSettings({ model, tools: {} }), { model, tools: {} });
+});
+
+test('settings the fields only reordered are not a change', () => {
+  const edit = new RoleEdit(role);
+  edit.fields.settings = JSON.stringify({
+    parameters: {},
+    tools: {},
+    model: { config: { effort: 'high' }, name: 'work:model' },
+  });
+  assert.equal(edit.changed, false);
+  edit.fields.settings = JSON.stringify({ model: { name: 'work:other' } });
+  assert.equal(edit.changed, true);
+  edit.fields.settings = '{';
+  assert.equal(edit.changed, true);
 });

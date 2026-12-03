@@ -1417,6 +1417,8 @@ async function saveRole(event, view) {
     const name = await edit.save();
     delete roleDrafts[edit.key];
     saveLocal('role-drafts', roleDrafts);
+    // The role's parameters may have changed, so its form is drawn again when next chosen.
+    rolePicker.forms.delete(name);
     void rolePicker.load().then(renderSidebar);
     if (roleView === view) location.hash = `#roles/${encodeURIComponent(name)}`;
     return;
