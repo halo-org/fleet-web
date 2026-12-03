@@ -1,5 +1,12 @@
 import { Attachments } from './attachments.js';
-import { Resume, findStalled, isStalled, stallNotice, stalledRoots } from './stalled.js';
+import {
+  Resume,
+  findStalled,
+  isStalled,
+  needsAttention,
+  stallNotice,
+  stalledRoots,
+} from './stalled.js';
 import { composerAction } from './composer.js';
 import { Connectivity } from './connectivity.js';
 import { AgentDeletion, deletionError, deletionText } from './deletion.js';
@@ -732,9 +739,14 @@ function scheduleRender(updateEvents = true) {
     const stall = stallState(focused);
     if (stall.notice) $('working-indicator').hidden = true;
     renderStall(focused, stall);
-    // The sidebar keeps the agent marked for as long as the notice holds through a retry.
-    if (!!focused.stallShown !== !!stall.notice) {
-      focused.stallShown = !!stall.notice;
+    // The sidebar keeps the root's mark for as long as the notice holds through a retry. A
+    // notice that only waits for a deadline marks nothing by itself.
+    const marked = stall.retrying
+      ? !!focused.stallShown
+      : !!stall.notice &&
+        (!stall.notice.waiting || needsAttention(list.agents.get(focusedRoot())));
+    if (!!focused.stallShown !== marked) {
+      focused.stallShown = marked;
       renderSidebar();
     }
     const background = renderBackgroundCalls(focused);
@@ -955,7 +967,10 @@ function renderStall(view, { notice, retrying }) {
   if ($('stall-title').textContent !== notice.title) $('stall-title').textContent = notice.title;
   if (reason.textContent !== notice.reason) reason.textContent = notice.reason;
   reason.hidden = !notice.reason;
+  container.classList.toggle('waiting', notice.waiting);
   container.classList.toggle('retrying', retrying);
+  const action = notice.waiting ? 'Retry now' : 'Retry';
+  if ($('retry-label').textContent !== action) $('retry-label').textContent = action;
   $('retry-stall').setAttribute('aria-disabled', String(retrying));
   // A stall that returns before the conversation moves on gets back the focus it took away.
   if (
@@ -2194,8 +2209,9 @@ document.addEventListener('keydown', (event) => {
 });
 setInterval(() => {
   renderSidebar();
-  // Agent links show how long each agent has been in its state.
-  if (trace) scheduleRender(false);
+  // Agent links show how long each agent has been in its state, and a stall's deadline gains or
+  // loses its day at midnight.
+  if (trace || isStalled(focused?.log.activity)) scheduleRender(false);
 }, 60_000);
 route();
 void connectList();
