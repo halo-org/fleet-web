@@ -1,7 +1,8 @@
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -31,6 +32,7 @@ export async function request(path, { method = 'GET', body, key, version, create
     throw new ApiError(
       problem?.error?.message || `Request failed (${response.status}).`,
       response.status,
+      problem?.error?.code,
     );
   }
   const text = await response.text();
