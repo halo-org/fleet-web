@@ -1,7 +1,7 @@
 import { enter } from './motion.js';
 import { waitingStatus } from './stalled.js';
 import { blobUrl } from './uploads.js';
-import { marked } from '/vendor/marked.js';
+import { Marked, marked } from '/vendor/marked.js';
 import DOMPurify from '/vendor/purify.js';
 
 const paths = {
@@ -51,9 +51,52 @@ export function populateIcons() {
     element.replaceChildren(icon(element.dataset.icon));
 }
 
-export function markdown(text) {
+const escapeHtml = (text) =>
+  text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+// An autolink is a URL or an email address in angle brackets. Anything else in them is a tag.
+const autolink =
+  /^<(?:[a-zA-Z][a-zA-Z0-9+.-]{1,31}:\/\/[^\s<>]*|mailto:[^\s<>]+|[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+)>/;
+const tagLike = /^<\/?[A-Za-z][\w:.-]*(?:\s[^<>]*)?\/?>/;
+
+/**
+ * Markdown for text a model is given, such as a system prompt, shown as an author wrote it.
+ * Prompts mark their parts with tags of their own, such as <instructions>, so tags stay text,
+ * Markdown between them still reads as Markdown, and a checkbox or an image keeps its marks.
+ * Its headings rank below the heading of the section it is shown in.
+ */
+const literalMarked = new Marked({
+  breaks: true,
+  tokenizer: {
+    html: () => undefined,
+    tag(src) {
+      if (autolink.test(src)) return false;
+      const match = tagLike.exec(src);
+      return match && { type: 'text', raw: match[0], text: escapeHtml(match[0]), escaped: true };
+    },
+  },
+  renderer: {
+    checkbox: ({ checked }) => (checked ? '[x] ' : '[ ] '),
+    image: ({ href, text }) => escapeHtml(`![${text}](${href})`),
+  },
+  walkTokens(token) {
+    if (token.type === 'heading') token.depth = Math.min(token.depth + 2, 6);
+  },
+});
+
+/**
+ * Text as sanitized Markdown. With `literal`, tags are shown as text and single line breaks are
+ * kept, as an author laid them out.
+ */
+export function markdown(text, { literal = false } = {}) {
   const element = node('div', 'markdown');
-  element.innerHTML = DOMPurify.sanitize(marked.parse(text, { breaks: false, async: false }), {
+  const html = literal
+    ? literalMarked.parse(text, { async: false })
+    : marked.parse(text, { breaks: false, async: false });
+  element.innerHTML = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: ['img', 'input', 'form', 'button', 'video', 'audio', 'style'],
     FORBID_ATTR: ['style', 'id', 'name'],
