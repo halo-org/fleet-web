@@ -1,4 +1,5 @@
 import { request } from './api.js';
+import { removeClosed } from './motion.js';
 import { node, icon } from './render.js';
 
 export class RolePicker {
@@ -150,11 +151,8 @@ export class RolePicker {
         filter();
       }
     };
-    dialog.onclick = (event) => {
-      if (event.target === dialog) dialog.close();
-    };
     dialog.onclose = () => {
-      dialog.remove();
+      removeClosed(dialog);
       this.roleButton.focus({ preventScroll: true });
     };
     dialog.append(header, searchLabel, empty, results);
@@ -167,7 +165,11 @@ export class RolePicker {
 
   showSelection(initial = {}) {
     const role = this.roles.find((role) => role.name === this.name);
-    this.roleButton.replaceChildren(roleText(role), icon('chevron'));
+    const title = node('span', 'role-selection-title', role.title || role.name);
+    title.append(icon('chevron'));
+    this.roleButton.replaceChildren(title);
+    if (role.description)
+      this.roleButton.append(node('span', 'role-description', role.description));
     this.roleButton.setAttribute('aria-label', `Change role: ${role.title || role.name}`);
     if (!this.forms.has(this.name)) {
       const definitions = {

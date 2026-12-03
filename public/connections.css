@@ -1,8 +1,8 @@
 .providers-view {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  font-size: 13px;
+  gap: 22px;
+  font-size: 14px;
 }
 .providers-view:has(> .provider-group) {
   gap: 12px;
@@ -13,10 +13,12 @@
 .providers-view .role-section + .role-section {
   margin-top: 0;
 }
-.providers-view .role-section .role-line,
+.providers-view .role-section .role-line {
+  padding-left: 8px;
+}
 .providers-view .role-section .role-details,
 .providers-view .role-empty {
-  padding-left: 10px;
+  padding-left: 0;
 }
 .providers-view .role-value {
   text-align: left;
@@ -45,9 +47,10 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  min-height: 40px;
+  min-height: 36px;
+  margin-left: -10px;
   padding: 0 10px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   overflow-wrap: anywhere;
 }
 .provider-group-link {
@@ -60,7 +63,7 @@
   opacity: 0.6;
 }
 .provider-group-link:active {
-  background: var(--hover);
+  background: var(--selected);
   color: var(--text);
 }
 @media (hover: hover) {
@@ -71,7 +74,9 @@
 }
 .provider-group-heading .icon-button {
   flex-shrink: 0;
-  margin-right: -4px;
+  width: 32px;
+  height: 32px;
+  margin-right: -8px;
 }
 .provider-rows {
   margin: 0;
@@ -86,13 +91,14 @@
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  min-height: 48px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
+  min-height: 52px;
+  margin: 0 -10px;
+  padding: 9px 10px;
+  border-radius: var(--radius);
   outline-offset: -2px;
 }
 .provider-row:active {
-  background: var(--hover);
+  background: var(--selected);
 }
 @media (hover: hover) {
   .provider-row:hover {
@@ -100,7 +106,7 @@
   }
 }
 .provider-row-name {
-  font-weight: 560;
+  font-weight: 550;
   overflow-wrap: anywhere;
 }
 .provider-row-status {
@@ -108,7 +114,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -122,7 +128,7 @@
 .provider-add,
 .provider-delete {
   align-self: flex-start;
-  margin-left: -9px;
+  margin-left: -10px;
 }
 .provider-add {
   margin-top: 4px;
@@ -137,7 +143,7 @@
   text-underline-offset: 3px;
 }
 .providers-view .role-header-name {
-  font-size: 13px;
+  font-size: 14px;
 }
 .connection-card {
   display: grid;
@@ -149,54 +155,75 @@
 }
 .connection-card h4 {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 550;
   overflow-wrap: anywhere;
 }
 .connection-card p {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .connection-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin: -4px 0 -4px -9px;
+  margin: -4px 0 -4px -10px;
 }
 .connection-card > .text-button {
   justify-self: start;
-  margin: -4px 0 -4px -9px;
+  margin: -4px 0 -4px -10px;
 }
-.connection-card .primary-button {
-  justify-self: start;
-}
+.connection-methods,
 .connection-key {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
+.connection-key {
+  max-width: 480px;
+}
 .connection-key input {
   flex: 1 1 180px;
+  width: auto;
   min-width: 0;
-  min-height: 42px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+}
+/* The sign-in and callback pages: one short column in the middle of the screen. */
+body:has(> .callback) {
+  overflow-y: auto;
 }
 .callback {
+  width: min(360px, 100%);
   margin: auto;
-  max-width: 420px;
+  padding: calc(24px + var(--safe-top)) calc(24px + var(--safe-right))
+    calc(24px + var(--safe-bottom)) calc(24px + var(--safe-left));
+}
+.callback-icon {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 20px;
+  border-radius: 11px;
 }
 .login-form {
   display: grid;
-  gap: 10px;
+  gap: 6px;
+  margin-top: 20px;
+}
+.login-form label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.login-form input {
+  min-height: 42px;
+  margin: 0 0 10px;
+}
+.login-form .primary-button {
+  min-height: 42px;
 }
 .callback h1 {
   margin: 0;
-  font-size: 17px;
-  font-weight: 580;
-  letter-spacing: -0.3px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 .dialog-heading h2 {
   min-width: 0;
@@ -207,15 +234,18 @@
 .provider-config,
 .provider-review {
   display: grid;
-  gap: 14px;
+  gap: 20px;
   min-width: 0;
 }
 .provider-review {
   gap: 8px;
 }
 .provider-fields + .provider-review {
-  padding-top: 14px;
+  padding-top: 20px;
   border-top: 1px solid var(--line);
+}
+.provider-form .form-footer {
+  margin-top: 8px;
 }
 .provider-form p {
   white-space: pre-wrap;
@@ -225,18 +255,15 @@
 }
 .provider-form .field-label {
   margin-top: 6px;
-  font-size: 11px;
-  font-weight: 550;
-}
-.provider-form .title-actions {
-  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 500;
 }
 .provider-heading {
   margin: 8px 0 0;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--line);
-  font-size: 11px;
-  font-weight: 550;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -245,19 +272,22 @@
   gap: 6px;
   margin: 0;
   padding-left: 18px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.access-list .help-connection {
+.access-list li::marker {
+  color: var(--faint);
+}
+.access-list .caution {
   margin: 0 0 0 -18px;
   list-style: none;
 }
 .providers-view .role-section > .access-list {
-  padding: 4px 8px 0 28px;
+  padding: 4px 0 0 18px;
 }
-.providers-view .role-section > .access-list .help-connection {
-  margin-left: -20px;
+.providers-view .role-section > .access-list .caution {
+  margin-left: -18px;
 }
 .providers-view .parameter-option input {
   width: auto;
@@ -268,15 +298,7 @@
   gap: 8px;
 }
 .provider-review textarea.parameter-json {
-  width: 100%;
-  min-height: calc(8lh + 18px);
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  font-size: 12px;
-  line-height: 1.55;
-  resize: vertical;
+  min-height: calc(6lh + 16px);
 }
 .provider-config .parameter-field > :disabled {
   opacity: 0.5;
@@ -284,8 +306,11 @@
 .provider-config .parameter-field > .parameter-option {
   min-height: 36px;
 }
-@media (max-width: 600px) {
-  .connection-key input,
+@media (max-width: 760px) {
+  .connection-key input {
+    min-height: 44px;
+    font-size: 16px;
+  }
   .provider-review textarea.parameter-json {
     font-size: 16px;
   }

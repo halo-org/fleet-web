@@ -26,48 +26,51 @@
     <button id="backdrop" class="backdrop" aria-label="Close sidebar" tabindex="-1"></button>
     <aside id="sidebar" class="sidebar" aria-label="Agent navigation">
       <header id="sidebar-header" class="sidebar-header">
-        <a
-          href="#new"
-          class="new-button"
-          title="New agent (Ctrl or ⌘ Shift O)"
-          aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
-          ><span data-icon="plus"></span>New agent</a
-        >
         <button
           id="close-sidebar"
-          class="icon-button mobile-only"
+          class="icon-button"
           aria-label="Close sidebar"
+          title="Close sidebar (Ctrl or ⌘ B)"
+          aria-keyshortcuts="Control+B Meta+B"
           data-icon="sidebar"
         ></button>
+        <a
+          href="#new"
+          class="icon-button new-agent"
+          title="New agent (Ctrl or ⌘ Shift O)"
+          aria-label="New agent"
+          aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
+          data-icon="compose"
+        ></a>
       </header>
       <nav id="agent-lists" class="agent-lists" aria-label="Agents">
-        <section id="pinned" class="pinned" aria-labelledby="pinned-heading" hidden>
-          <h2 id="pinned-heading" class="section-heading">Pinned</h2>
+        <section id="pinned" class="agent-section" aria-labelledby="pinned-heading" hidden>
+          <h2 id="pinned-heading" class="sr-only">Pinned</h2>
           <div id="list-pinned" class="agent-list"></div>
         </section>
-        <div id="list-pending" class="agent-list chats" aria-label="Chats"></div>
-        <div class="sidebar-sections">
-          <details class="sidebar-section" data-section="busy">
+        <div id="list-pending" class="agent-list agent-section" role="group" aria-label="Ready"></div>
+        <div class="agent-shelf">
+          <details class="agent-section" data-section="busy">
             <summary class="section-heading">
               <span class="heading-label"
-                ><span data-icon="chevron" class="section-chevron"></span>Working</span
+                >Working<span data-icon="chevron" class="section-chevron"></span></span
               ><span id="count-busy" class="count">0</span>
             </summary>
             <div id="list-busy" class="agent-list"></div>
           </details>
-          <details class="sidebar-section" data-section="snoozed">
+          <details class="agent-section" data-section="snoozed">
             <summary class="section-heading">
               <span class="heading-label"
-                ><span data-icon="chevron" class="section-chevron"></span>Snoozed</span
+                >Snoozed<span data-icon="chevron" class="section-chevron"></span></span
               ><span id="count-snoozed" class="count">0</span>
             </summary>
             <div id="list-snoozed" class="agent-list"></div>
           </details>
-          <details class="sidebar-section" data-section="settled">
+          <details class="agent-section" data-section="settled">
             <summary class="section-heading">
               <span class="heading-label"
-                ><span data-icon="chevron" class="section-chevron"></span>Settled</span
-              >
+                >Settled<span data-icon="chevron" class="section-chevron"></span
+              ></span>
             </summary>
             <div id="list-settled" class="agent-list"></div>
             <button id="more-settled" class="load-more" hidden>Load more</button>
@@ -76,42 +79,46 @@
       </nav>
       <footer class="sidebar-footer">
         <button
+          id="settings"
+          type="button"
+          class="icon-button"
+          title="Settings"
+          aria-label="Settings"
+          aria-haspopup="dialog"
+          data-icon="settings"
+        ></button>
+        <button
           id="update"
           type="button"
-          class="sidebar-row update-button"
+          class="text-button update-button"
           title="Reload with the new version"
           hidden
         >
           <span data-icon="refresh"></span>Update
         </button>
-        <div class="sidebar-links">
-          <a id="roles-link" href="#roles" class="sidebar-row"
-            ><span data-icon="roles"></span>Roles</a
-          >
-          <a id="providers-link" href="#providers" class="sidebar-row"
-            ><span data-icon="plug"></span>Providers</a
-          >
-          <button
-            id="help"
-            type="button"
-            class="sidebar-row"
-            aria-label="Help and keyboard shortcuts"
-          >
-            <span data-icon="help"></span>Help
-          </button>
-        </div>
       </footer>
     </aside>
     <main id="main" class="main">
       <header class="topbar">
         <button
           id="open-sidebar"
-          class="icon-button mobile-only"
+          class="icon-button"
           aria-label="Open sidebar"
+          title="Open sidebar (Ctrl or ⌘ B)"
+          aria-keyshortcuts="Control+B Meta+B"
           aria-controls="sidebar"
           aria-expanded="false"
           data-icon="sidebar"
         ></button>
+        <a
+          id="header-new"
+          href="#new"
+          class="icon-button new-agent"
+          title="New agent (Ctrl or ⌘ Shift O)"
+          aria-label="New agent"
+          aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
+          data-icon="compose"
+        ></a>
         <div class="breadcrumbs">
           <a id="header-roles" href="#roles" class="header-back" hidden
             ><span data-icon="chevron"></span>Roles</a
@@ -123,17 +130,6 @@
             ><span data-icon="chevron"></span><span id="header-parent-name"></span
           ></a>
           <span id="header-title" tabindex="-1">New agent</span>
-          <button
-            id="edit-title"
-            type="button"
-            class="icon-button edit-title"
-            aria-label="Edit agent title"
-            title="Edit title"
-            aria-haspopup="dialog"
-            aria-controls="title-dialog"
-            data-icon="edit"
-            hidden
-          ></button>
         </div>
         <div class="header-actions">
           <a id="new-role" class="text-button" href="#new-role" hidden
@@ -149,7 +145,7 @@
             ><span data-icon="refresh"></span><span>Upgrade</span></a
           >
           <button id="trace" class="text-button" aria-pressed="false" title="Trace" hidden>
-            <span data-icon="code"></span><span class="trace-label">Trace</span>
+            <span data-icon="activity"></span><span class="trace-label">Trace</span>
           </button>
           <button
             id="inbox-button"
@@ -162,6 +158,7 @@
           >
             <span id="inbox-dot" class="state-dot"></span>
             <span id="inbox-label" class="status-labels">
+              <span data-status="">More</span>
               <span data-status="pending">Ready</span>
               <span data-status="busy">Working</span>
               <span data-status="settled">Settled</span>
@@ -171,6 +168,9 @@
           </button>
           <div id="inbox-menu" class="menu" role="menu" aria-label="Agent actions" popover>
             <div id="inbox-until" class="menu-note" role="none" hidden></div>
+            <button id="rename" type="button" role="menuitem" aria-haspopup="dialog">
+              Rename…
+            </button>
             <button id="pin" type="button" role="menuitem">Pin</button>
             <div id="pin-separator" role="separator"></div>
             <div id="inbox-actions" class="menu-section" role="none">
@@ -193,7 +193,7 @@
             <button id="stop-background" type="button" role="menuitem" hidden>
               Stop background work
             </button>
-            <div role="separator"></div>
+            <div id="delete-separator" role="separator"></div>
             <button
               id="delete-agent"
               class="danger"
@@ -295,6 +295,18 @@
             </div>
             <div class="composer-actions">
               <button
+                id="queue-next"
+                class="icon-button"
+                type="submit"
+                name="mode"
+                value="queue"
+                title="Queue for the next turn (Alt Enter)"
+                aria-label="Queue for the next turn"
+                hidden
+              >
+                <span data-icon="clock"></span>
+              </button>
+              <button
                 id="send"
                 class="send-button"
                 type="submit"
@@ -340,7 +352,7 @@
     <dialog id="title-dialog" aria-labelledby="title-heading">
       <form id="title-form" class="dialog-content">
         <div class="dialog-heading">
-          <h2 id="title-heading">Edit title</h2>
+          <h2 id="title-heading">Rename agent</h2>
           <button
             type="button"
             class="icon-button"
@@ -357,7 +369,7 @@
           autocomplete="off"
           aria-describedby="title-help"
         />
-        <p id="title-help" class="help-note">Leave blank to use the role and agent ID.</p>
+        <p id="title-help" class="dialog-note">Leave blank to use the role and agent ID.</p>
         <p id="title-error" class="error-text" role="alert" hidden></p>
         <button id="title-reload" class="text-button" type="button" hidden>
           Load current title
@@ -386,24 +398,25 @@
         <p id="snooze-error" class="error-text" role="alert" hidden></p>
       </form>
     </dialog>
-    <dialog id="help-dialog" aria-labelledby="help-title">
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
       <form method="dialog" class="dialog-content">
         <div class="dialog-heading">
-          <h2 id="help-title">Help</h2>
-          <button class="icon-button" aria-label="Close help" data-icon="close"></button>
+          <h2 id="settings-title">Settings</h2>
+          <button class="icon-button" aria-label="Close settings" data-icon="close"></button>
         </div>
-        <p id="connection-detail" class="help-connection" hidden>
+        <p id="connection-detail" class="caution" hidden>
           Waiting for Fleet. Start the backend on port 1337, or set FLEET_API_URL when starting this
           app.
         </p>
-        <button id="install" type="button" class="help-install" hidden>
-          Install app<span data-icon="arrow-down"></span>
-        </button>
-        <div id="notifications" class="help-notifications" hidden>
-          <label class="help-toggle">
+        <a href="#roles" class="settings-row">Roles<span data-icon="chevron"></span></a>
+        <a href="#providers" class="settings-row"
+          >Providers<span data-icon="chevron"></span
+        ></a>
+        <div id="notifications" hidden>
+          <label class="settings-row">
             <span>
               Notify when agents finish
-              <span class="help-toggle-hint">In this browser</span>
+              <span class="settings-hint">In this browser</span>
             </span>
             <input
               id="notifications-toggle"
@@ -412,13 +425,20 @@
               class="parameter-toggle"
             />
           </label>
-          <p id="notifications-note" class="help-note" hidden></p>
+          <p id="notifications-note" class="settings-note" hidden></p>
         </div>
-        <h3 class="help-heading">Keyboard shortcuts</h3>
-        <dl class="help-shortcuts">
+        <button id="install" type="button" class="settings-row" hidden>
+          Install app<span data-icon="arrow-down"></span>
+        </button>
+        <h3 class="settings-heading">Keyboard shortcuts</h3>
+        <dl class="settings-shortcuts">
           <div>
             <dt>New agent</dt>
             <dd>⌘ / Ctrl Shift O</dd>
+          </div>
+          <div>
+            <dt>Show or hide the sidebar</dt>
+            <dd>⌘ / Ctrl B</dd>
           </div>
           <div>
             <dt>Send a message</dt>
@@ -429,6 +449,9 @@
             <dd>⌥ / Alt Enter</dd>
           </div>
         </dl>
+        <button id="sign-out" type="button" class="settings-row settings-sign-out">
+          Sign out<span data-icon="sign-out"></span>
+        </button>
       </form>
     </dialog>
   </body>

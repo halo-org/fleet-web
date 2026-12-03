@@ -174,9 +174,9 @@ export function renderRoleEditor(container, edit, actions) {
   });
   form.onsubmit = actions.onSubmit;
 
-  const error = node('p', 'role-editor-error');
+  const error = node('p', 'error-text');
   error.setAttribute('role', 'alert');
-  const buttons = node('div', 'role-editor-actions');
+  const buttons = node('div', 'form-actions');
   const save = node('button', 'primary-button');
   save.type = 'submit';
   const cancel = node('a', 'text-button', 'Cancel');
@@ -186,7 +186,9 @@ export function renderRoleEditor(container, edit, actions) {
   const remove = edit.name && textButton('Delete role', actions.onDelete);
   if (remove) remove.classList.add('role-delete');
   buttons.append(...[save, cancel, reload, remove].filter(Boolean));
-  form.append(fields, error, buttons);
+  const footer = node('div', 'form-footer');
+  footer.append(error, buttons);
+  form.append(fields, footer);
   container.replaceChildren(form);
 
   const update = (message = '') => {

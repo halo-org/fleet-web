@@ -33,7 +33,11 @@ export function enableSidebarSwipe(open, close) {
     'touchstart',
     (event) => {
       if (gesture) reset();
-      if (!mobile.matches || event.touches.length !== 1 || document.querySelector('dialog[open]'))
+      if (
+        !mobile.matches ||
+        event.touches.length !== 1 ||
+        document.querySelector('dialog[open], :popover-open')
+      )
         return;
       if (!getSelection().isCollapsed) return;
       if (event.target.closest('input, textarea, select, [contenteditable]')) return;

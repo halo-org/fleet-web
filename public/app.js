@@ -5,6 +5,7 @@ import { Connectivity } from './connectivity.js';
 import { AgentDeletion, deletionError, deletionText } from './deletion.js';
 import { enableDeliveryChoice } from './delivery.js';
 import { enableMenu } from './menu.js';
+import { enter, glide, leave, removeClosed, slide } from './motion.js';
 import { dismissNotifications, enableNotifications } from './notifications.js';
 import { request, prepareWrite, write, subscribe, newId } from './api.js';
 import { AgentList, Conversation, compare, minimum } from './state.js';
@@ -21,6 +22,7 @@ import {
   renderRoleList,
 } from './role-view.js';
 import { distanceFromEnd, followPosition, switchedPosition } from './scroll.js';
+import { enableSheets } from './sheet.js';
 import { enableSidebarSwipe } from './sidebar.js';
 import { TitleEdit, agentTitle, initialTitle, newestMetadata } from './titles.js';
 import { backgroundCalls, toolLabel, traceRows } from './trace.js';
@@ -72,12 +74,15 @@ let titleEdit = null;
 let frame;
 let eventsChanged = false;
 let pendingWrite = readLocal('pending-write', null);
+// The docked sidebar stays hidden across visits. The drawer on small screens always starts closed.
+let sidebarCollapsed = readLocal('sidebar-collapsed', false);
+const openSections = readLocal('sections', {});
 const drafts = readLocal('drafts', {});
 const roleDrafts = Object.assign(Object.create(null), readLocal('role-drafts', {}));
 const inboxMenu = enableMenu({
   button: $('inbox-button'),
   menu: $('inbox-menu'),
-  available: canChangeStatus,
+  available: canOpenMenu,
 });
 const connectivity = new Connectivity(renderStatus);
 const attachments = new Attachments($('attachments'), draftKey, renderHeader, toast);
@@ -188,10 +193,10 @@ function toast(message, action, agent) {
   dismiss.type = 'button';
   dismiss.setAttribute('aria-label', 'Dismiss notification');
   dismiss.append(icon('close'));
-  dismiss.onclick = () => element.remove();
+  dismiss.onclick = () => leave(element);
   element.append(dismiss);
   $('toasts').replaceChildren(element);
-  setTimeout(() => element.remove(), action ? 12_000 : 6500);
+  setTimeout(() => leave(element), action ? 12_000 : 6500);
 }
 
 function showError(message, retry) {
@@ -320,51 +325,63 @@ function renderSidebar() {
   renderHeader();
 }
 
-function canChangeStatus() {
-  return !!focused && !isSubagent() && !!list.agents.get(focused.id) && !inboxWriting;
+/** Renaming needs only the agent itself. Its other actions wait for its place in the list. */
+function canOpenMenu() {
+  const known = !!list.agents.get(focused?.id) || !!focused?.log.metadata;
+  return known && !isSubagent() && !inboxWriting;
 }
 
-function renderInboxStatus(summary) {
+/**
+ * The header's menu button for a root agent, labeled with its inbox state. A settled agent
+ * opened by its address is not in the list until Settled is opened, so its state is not known.
+ */
+function renderInboxStatus(summary, known) {
   const button = $('inbox-button');
-  button.hidden = !summary;
-  if (!summary) return inboxMenu.close();
+  button.hidden = !summary && !known;
+  if (button.hidden) return inboxMenu.close();
+  const inbox = summary?.inbox || '';
   let label = '';
   for (const option of $('inbox-label').children) {
-    const current = option.dataset.status === summary.inbox;
+    const current = option.dataset.status === inbox;
     option.classList.toggle('current', current);
     if (current) label = option.textContent;
   }
   const until =
-    summary.inbox === 'snoozed' &&
+    inbox === 'snoozed' &&
     new Date(summary.until).toLocaleString([], {
       month: 'short',
       day: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
     });
-  const pinned = newestMetadata(summary, focused.log.metadata).pinned != null;
-  $('inbox-dot').className = `state-dot ${summary.inbox}`;
+  const pinned = !!summary && newestMetadata(summary, focused.log.metadata).pinned != null;
+  $('inbox-dot').className = `state-dot ${inbox}`;
+  $('inbox-dot').hidden = !summary;
   button.setAttribute(
     'aria-label',
     `${until ? `${label} until ${until}` : label}${pinned ? ', pinned' : ''}`,
   );
-  button.title = until ? `Until ${until}` : 'Change status';
+  button.title = until ? `Until ${until}` : summary ? 'Change status' : 'Agent actions';
   $('inbox-until').textContent = until ? `Until ${until}` : '';
   $('inbox-until').hidden = !until;
   const active = document.activeElement;
+  $('rename').hidden = !focused.log.metadata;
   $('pin').textContent = pinned ? 'Unpin' : 'Pin';
-  $('pin').hidden = summary.inbox === 'settled';
+  $('pin').hidden = !summary || inbox === 'settled';
+  $('delete-agent').hidden = $('delete-separator').hidden = !summary;
   $('stop-background').hidden =
+    !summary ||
     !hasBackgroundWork() ||
     focused.log.activity.interrupt_includes_async_tool_calls ||
     stoppingBackground.has(focused.id);
-  $('inbox-actions').hidden = summary.inbox === 'busy';
-  $('pin-separator').hidden = $('pin').hidden || $('inbox-actions').hidden;
+  $('inbox-actions').hidden = !summary || inbox === 'busy';
+  const leading = !$('rename').hidden || !$('pin').hidden;
+  $('pin-separator').hidden = !leading || $('inbox-actions').hidden;
   $('stop-separator').hidden =
-    $('stop-background').hidden || ($('pin').hidden && $('inbox-actions').hidden);
-  $('inbox-restore').textContent = summary.inbox === 'snoozed' ? 'Wake now' : 'Restore';
+    $('stop-background').hidden || (!leading && $('inbox-actions').hidden);
+  $('inbox-restore').textContent = inbox === 'snoozed' ? 'Wake now' : 'Restore';
   for (const item of document.querySelectorAll('[data-inbox]'))
-    item.hidden = item.dataset.inbox === summary.inbox;
+    item.hidden = item.dataset.inbox === inbox;
   if ($('inbox-menu').contains(active) && active.closest('[hidden]')) {
     inboxMenu.close();
     $('inbox-button').focus({ preventScroll: true });
@@ -406,16 +423,11 @@ function renderHeader() {
   $('edit-role').hidden = roleView?.page !== 'role';
   if (roleView?.page === 'role')
     $('edit-role').href = `#roles/${encodeURIComponent(roleView.name)}/edit`;
-  if (roleView) $('roles-link').setAttribute('aria-current', 'page');
-  else $('roles-link').removeAttribute('aria-current');
-  if (providerPage) $('providers-link').setAttribute('aria-current', 'page');
-  else $('providers-link').removeAttribute('aria-current');
-  $('edit-title').hidden = !known || !!parent;
   if (agentDeletion && summary && focused.id === agentDeletion.deletion.id)
     agentDeletion.confirmation.describe(deletionText(isWorking(focused, summary)));
   $('trace').hidden = !known;
   $('trace').setAttribute('aria-pressed', String(trace));
-  renderInboxStatus(parent ? null : summary);
+  renderInboxStatus(parent ? null : summary, known && !parent);
   const role = focused?.log.metadata?.role;
   $('composer-role').hidden = !role;
   $('composer-role').textContent = roleTitle(role || '');
@@ -443,6 +455,10 @@ function renderHeader() {
   button.setAttribute('aria-label', action.label);
   button.disabled = action.disabled;
   button.classList.toggle('has-options', action.chooseDelivery);
+  // Queueing from the keyboard hides the button it was sent with.
+  if (!action.chooseDelivery && document.activeElement === $('queue-next'))
+    $('composer').focus({ preventScroll: true });
+  $('queue-next').hidden = !action.chooseDelivery;
   if (action.chooseDelivery) {
     button.title = 'Send now. Hold for steer or queue.';
     button.setAttribute('aria-haspopup', 'true');
@@ -618,7 +634,12 @@ function renderHistory(view) {
     );
     renderTrace($('events'), view.traceRows, view.traceExpanded, title);
   } else {
-    renderEvents($('events'), view.events || []);
+    // A message that takes the place of its preview or pending bubble must not arrive twice.
+    const live =
+      view.positioned &&
+      !$('preview').childElementCount &&
+      !$('pending-messages').childElementCount;
+    renderEvents($('events'), view.events || [], live);
   }
 }
 
@@ -675,6 +696,7 @@ function scheduleRender(updateEvents = true) {
       $('pending-messages'),
       pending.filter((message) => message.mode !== 'queue'),
       trace,
+      focused.positioned,
     );
     renderQueue(
       $('queued-messages'),
@@ -1189,11 +1211,18 @@ function saveDraft() {
 }
 
 function showView(view) {
-  $('main').dataset.view = view;
+  const main = $('main');
+  const from = main.dataset.view;
+  const composer = from && from !== view && $('composer-form').getBoundingClientRect();
+  main.dataset.view = view;
   $('welcome').hidden = view !== 'welcome';
   $('conversation').hidden = view !== 'conversation';
   $('roles-view').hidden = view !== 'roles';
   $('providers-view').hidden = view !== 'providers';
+  if (!composer) return;
+  // The composer is the same control in every view, so it moves to its new place.
+  glide($('composer-form'), composer);
+  if (view === 'welcome') enter($('welcome'));
 }
 
 async function openRoles(page, name, from) {
@@ -1239,6 +1268,7 @@ async function openRoles(page, name, from) {
         (links.find((link) => link.getAttribute('href') === `#roles/${encodeURIComponent(from)}`) ||
           links[0]);
     }
+    enter(container);
     const active = document.activeElement;
     if (!active || active === document.body || !active.getClientRects().length) {
       target?.focus({ preventScroll: true });
@@ -1285,7 +1315,7 @@ function editRole(view, role) {
 function confirmRoleDelete(view, title) {
   const confirmation = renderRoleDelete($('roles-view'), view.edit, title, () => deleteRole(view));
   confirmation.dialog.onclose = () => {
-    confirmation.dialog.remove();
+    removeClosed(confirmation.dialog);
     if (view.confirmation === confirmation) view.confirmation = null;
     if (roleView === view) view.editor.remove.focus({ preventScroll: true });
   };
@@ -1398,6 +1428,7 @@ function route() {
   $('title-dialog').close();
   $('event-dialog').close();
   $('snooze-dialog').close();
+  $('settings-dialog').close();
   agentDeletion?.confirmation.dialog.close();
   titleEdit = null;
   const from = roleView?.name;
@@ -1802,7 +1833,7 @@ function confirmAgentDelete() {
     onConfirm: () => void deleteAgent(deletion),
   });
   confirmation.dialog.onclose = () => {
-    confirmation.dialog.remove();
+    removeClosed(confirmation.dialog);
     if (agentDeletion?.confirmation === confirmation) agentDeletion = null;
     if (focused?.id === deletion.id) $('inbox-button').focus({ preventScroll: true });
   };
@@ -1891,21 +1922,40 @@ function forgetPendingWrite(id) {
   if (readLocal('pending-write', null)?.agentId === id) saveLocal('pending-write', null);
 }
 
+/** Closes the drawer on small screens. A docked sidebar stays as the user left it. */
 function closeSidebar() {
   document.body.classList.remove('sidebar-open');
-  $('open-sidebar').setAttribute('aria-expanded', 'false');
+  document.body.classList.toggle('sidebar-collapsed', sidebarCollapsed);
+  const hidden = mobile.matches || sidebarCollapsed;
+  $('open-sidebar').setAttribute('aria-expanded', String(!hidden));
   $('main').inert = false;
-  $('sidebar').inert = mobile.matches;
+  $('sidebar').inert = hidden;
   placeStatus(false);
 }
 
 function openSidebar() {
-  document.body.classList.add('sidebar-open');
-  $('open-sidebar').setAttribute('aria-expanded', 'true');
-  $('main').inert = mobile.matches;
-  $('sidebar').inert = false;
-  placeStatus(mobile.matches);
+  if (mobile.matches) {
+    document.body.classList.add('sidebar-open');
+    $('open-sidebar').setAttribute('aria-expanded', 'true');
+    $('main').inert = true;
+    $('sidebar').inert = false;
+    placeStatus(true);
+  } else dockSidebar(true);
   $('close-sidebar').focus({ preventScroll: true });
+}
+
+function hideSidebar() {
+  if (mobile.matches) closeSidebar();
+  else dockSidebar(false);
+  $('open-sidebar').focus({ preventScroll: true });
+}
+
+/** Shows or hides the docked sidebar on larger screens, and remembers the choice. */
+function dockSidebar(shown) {
+  if (sidebarCollapsed === !shown) return;
+  sidebarCollapsed = !shown;
+  saveLocal('sidebar-collapsed', sidebarCollapsed);
+  slide($('sidebar'), closeSidebar);
 }
 
 populateIcons();
@@ -1936,10 +1986,12 @@ $('composer-form').addEventListener('submit', sendMessage);
 $('send').onclick = () => {
   if ($('send').type === 'button' && !$('send').disabled) void interruptAgent();
 };
-$('send').addEventListener('pointerdown', (event) => {
-  if (event.isPrimary && event.button === 0 && document.activeElement === $('composer'))
-    event.preventDefault();
-});
+// Pressing a composer button leaves the keyboard up.
+for (const button of [$('send'), $('queue-next')])
+  button.addEventListener('pointerdown', (event) => {
+    if (event.isPrimary && event.button === 0 && document.activeElement === $('composer'))
+      event.preventDefault();
+  });
 $('composer').addEventListener('input', () => {
   saveDraft();
   renderHeader();
@@ -1958,7 +2010,6 @@ $('composer').addEventListener('keydown', (event) => {
     $('composer-form').requestSubmit();
   }
 });
-$('edit-title').onclick = openTitleEditor;
 $('title-form').addEventListener('submit', saveTitle);
 $('title-clear').onclick = () => {
   $('title-input').value = '';
@@ -1968,15 +2019,30 @@ $('title-reload').onclick = () => void reloadTitle();
 $('title-dialog').addEventListener('close', () => {
   if (!$('title-dialog').open) titleEdit = null;
 });
+// Escape, a tap outside or a drag must not close a dialog under a write still in flight.
+$('title-dialog').oncancel = (event) => {
+  if (titleEdit?.saving) event.preventDefault();
+};
+$('snooze-dialog').oncancel = (event) => {
+  if (inboxWriting) event.preventDefault();
+};
 $('older-events').onclick = loadOlder;
 $('retry-stall').onclick = () => void resumeStalled();
 $('retry-subagents').onclick = () => {
   if (focused) void loadChildren(focused);
 };
 $('more-settled').onclick = loadSettled;
-document.querySelector('[data-section=settled]').addEventListener('toggle', (event) => {
-  if (event.target.open) void loadSettled();
-});
+for (const section of document.querySelectorAll('details[data-section]')) {
+  section.open = !!openSections[section.dataset.section];
+  section.addEventListener('toggle', () => {
+    if (openSections[section.dataset.section] === section.open) return;
+    openSections[section.dataset.section] = section.open;
+    saveLocal('sections', openSections);
+    // An opened section leaves the foot of the sidebar for the end of the list.
+    if (section.open) section.scrollIntoView({ block: 'nearest' });
+    if (section.open && section.dataset.section === 'settled') void loadSettled();
+  });
+}
 $('background').addEventListener('click', showCall);
 $('trace').onclick = toggleTrace;
 // Opening a row's details is reading, so new activity stops pulling the view to the end.
@@ -1991,6 +2057,7 @@ function chooseInbox(choice) {
   $('inbox-button').focus({ preventScroll: true });
   choice();
 }
+$('rename').onclick = () => chooseInbox(openTitleEditor);
 $('stop-background').onclick = () => chooseInbox(() => void stopBackground());
 $('delete-agent').onclick = () => chooseInbox(confirmAgentDelete);
 $('pin').onclick = () =>
@@ -2044,13 +2111,14 @@ $('snooze-custom').onclick = () => {
 };
 for (const button of document.querySelectorAll('[data-close]'))
   button.onclick = () => $(button.dataset.close).close();
-$('help').onclick = () => $('help-dialog').showModal();
+$('settings').onclick = () => $('settings-dialog').showModal();
+// A link to the page already open changes no address, so the dialog is closed here.
+for (const link of $('settings-dialog').querySelectorAll('a'))
+  link.onclick = () => $('settings-dialog').close();
 $('open-sidebar').onclick = openSidebar;
-$('close-sidebar').onclick = $('backdrop').onclick = () => {
-  closeSidebar();
-  $('open-sidebar').focus();
-};
-enableSidebarSwipe(openSidebar, $('close-sidebar').onclick);
+$('close-sidebar').onclick = $('backdrop').onclick = hideSidebar;
+enableSidebarSwipe(openSidebar, hideSidebar);
+enableSheets();
 mobile.addEventListener('change', closeSidebar);
 $('jump-latest').onclick = () => {
   focused.moved = true;
@@ -2060,6 +2128,7 @@ scrollArea.addEventListener(
   'scroll',
   () => {
     const top = scrollArea.scrollTop;
+    $('main').classList.toggle('scrolled', top > 2);
     if (top === placedTop) return;
     placedTop = null;
     // Scrolling up stops following; returning to the end resumes it.
@@ -2098,11 +2167,13 @@ document.addEventListener('visibilitychange', () => {
 });
 enableNotifications($('notifications'), $('notifications-toggle'), $('notifications-note'));
 document.addEventListener('keydown', (event) => {
-  // Escape closes an open dialog first, which returns focus to the sidebar that opened it.
-  if (document.querySelector('dialog[open]')) return;
-  if (event.key === 'Escape' && document.body.classList.contains('sidebar-open')) {
-    closeSidebar();
-    $('open-sidebar').focus();
+  // Escape closes an open dialog or menu first, which returns focus to what opened it.
+  if (document.querySelector('dialog[open], :popover-open')) return;
+  if (event.key === 'Escape' && document.body.classList.contains('sidebar-open')) hideSidebar();
+  if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key === 'b') {
+    event.preventDefault();
+    if ($('sidebar').inert) openSidebar();
+    else hideSidebar();
   }
   if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'o') {
     event.preventDefault();
