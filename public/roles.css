@@ -214,6 +214,11 @@
 .parameter-reset:hover {
   color: var(--text);
 }
+.parameter-required {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
 /* One look for every field: the same height, edge and focus, whatever kind of value it takes. */
 .parameter-field > input:not([type='checkbox']),
 .parameter-field > select,
@@ -675,6 +680,82 @@ summary.role-line:active,
   padding: 0;
   border: 0;
 }
+/* A setting made of settings: its fields step in behind a rule, under its own label. */
+.parameter-composite {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.parameter-group {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.parameter-composite > .parameter-group {
+  margin-top: 4px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
+.parameter-entry-list {
+  display: grid;
+  gap: 10px;
+}
+.parameter-entry-list:empty {
+  display: none;
+}
+.parameter-entry {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.parameter-entry .parameter-group {
+  gap: 12px;
+}
+.parameter-entry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0 -8px 6px 0;
+}
+.parameter-entry-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.parameter-entry-head input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  margin: 4px 0;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 500;
+}
+.parameter-entry-head .icon-button {
+  width: 32px;
+  height: 32px;
+}
+.parameter-entry-head .icon-button svg {
+  width: 14px;
+  height: 14px;
+}
+.parameter-problem {
+  margin: 5px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+.parameter-add {
+  margin: 6px 0 0 -10px;
+}
+.parameter-entry-list:empty + .parameter-add {
+  margin-top: 0;
+}
 /* A switch sits beside its label, as in other settings. */
 .parameter-field:has(> .parameter-toggle) {
   display: grid;
@@ -766,6 +847,15 @@ summary.role-line:active,
   .form-actions .text-button {
     min-height: 44px;
     font-size: 15px;
+  }
+  .parameter-entry-head input {
+    min-height: 44px;
+    padding: 11px 12px;
+    font-size: 16px;
+  }
+  .parameter-entry-head .icon-button {
+    width: 40px;
+    height: 40px;
   }
   .roles-view:has(.form-footer) {
     padding-bottom: 0;
