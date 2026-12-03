@@ -181,7 +181,7 @@ export class RolePicker {
       const fields = Object.entries(definitions).map(([name, definition]) =>
         parameterField(name, definition, initial),
       );
-      const element = node('div', 'parameter-fields');
+      const element = node('div', 'parameter-fields field-list');
       element.append(...fields.map((field) => field.element));
       this.forms.set(this.name, { element, fields });
     }
@@ -334,7 +334,7 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
       group = fieldGroup(schema, value ?? {}, id, parameterField);
       control.replaceChildren(node('legend', 'sr-only', title), group.element);
     };
-    read = () => group.read();
+    read = (quiet) => group.read(quiet);
   } else if (composite) {
     // A list of objects, or objects by name. Both are edited as entries of fields.
     const named = kind === 'map';
@@ -349,8 +349,8 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
     control.append(node('legend', 'sr-only', title), entries.element);
     set = (value) =>
       entries.set(named ? Object.entries(value ?? {}) : (value ?? []).map((item) => ['', item]));
-    read = () => {
-      const pairs = entries.read();
+    read = (quiet) => {
+      const pairs = entries.read(quiet);
       return named ? Object.fromEntries(pairs) : pairs.map(([, item]) => item);
     };
   } else if (kind === 'text') {
@@ -374,6 +374,7 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
     } else {
       if (schema.minLength !== undefined) control.minLength = schema.minLength;
       if (schema.maxLength !== undefined) control.maxLength = schema.maxLength;
+      if (!multiline && typeof schema.pattern === 'string') control.pattern = schema.pattern;
     }
     // A schema's own default is what an empty field gets.
     control.placeholder = ['string', 'number'].includes(typeof schema.default)
@@ -426,15 +427,17 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
     if (kind === 'group') return false;
     return composite ? !control.querySelector('.parameter-entry') : control.value.trim() === '';
   };
+  // A value that was saved and not edited is sent as it was, whatever it holds.
+  const kept = () => !edited && Object.hasOwn(initial, name);
   // A required list may be emptied on purpose, but not left as it was found.
   const missing = () =>
-    !!definition.required && kind !== 'group' && blank() && !(listed && changed);
+    !!definition.required && !kept() && kind !== 'group' && blank() && !(listed && changed);
   /** What an empty field stands for: nothing given, or a list or object given with nothing in it. */
   const state = () => {
     if (missing()) return '';
     const sent = !changed
       ? undefined
-      : !edited && Object.hasOwn(initial, name)
+      : kept()
         ? initial[name]
         : listed && blank()
           ? kind === 'map'
@@ -490,19 +493,19 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
     get empty() {
       return kind === 'group' ? !edited : blank();
     },
-    read() {
+    /** The field's value, or undefined when it is left out. `quiet` reads without reporting. */
+    read(quiet = false) {
       // A required group is read as it stands, so the fields it requires are asked for.
       if (!changed && !definition.required) return undefined;
-      const saved = !edited && Object.hasOwn(initial, name);
-      if (saved && !missing()) return initial[name];
+      if (kept()) return initial[name];
       try {
         if (missing()) throw new Error('Enter a value.');
         if (control.checkValidity && !control.checkValidity())
           throw new Error(control.validationMessage);
-        return read();
+        return read(quiet);
       } catch (error) {
         // The field at fault reports once. Those around it only add their names.
-        if (!error.reported) {
+        if (!quiet && !error.reported) {
           const fieldset = control.matches('fieldset');
           control.setCustomValidity?.(error.message);
           if (fieldset) {

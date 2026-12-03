@@ -3,6 +3,177 @@ import { oneLine } from './titles.js';
 
 const fieldKeys = ['name', 'version', 'title', 'description', 'hidden', 'system_prompt'];
 
+const record = (properties, required = []) => ({
+  type: 'object',
+  properties,
+  required,
+  additionalProperties: false,
+});
+// Fleet does not describe what a provider's item is configured with, so that stays JSON.
+const config = {
+  type: 'object',
+  title: 'Configuration',
+  description: 'What the provider is given for it, as a JSON object.',
+};
+const selection = (title, item) =>
+  record(
+    {
+      name: { type: 'string', title, description: `A provider and its ${item}, as provider:${item}.` },
+      hidden: {
+        type: 'boolean',
+        title: 'Hidden',
+        description: 'Kept in the role, but not shown to the model.',
+      },
+      config,
+    },
+    ['name'],
+  );
+const target = record(
+  {
+    type: {
+      title: 'Sets',
+      oneOf: [
+        { const: 'model', title: 'The model’s configuration' },
+        { const: 'tool', title: 'A tool’s configuration' },
+        { const: 'toolkit', title: 'A toolkit’s configuration' },
+        { const: 'workspace', title: 'The workspace' },
+      ],
+    },
+    tool: { type: 'string', title: 'Tool', description: 'The tool’s alias, when it sets a tool.' },
+    toolkit: {
+      type: 'string',
+      title: 'Toolkit',
+      description: 'The toolkit’s alias, when it sets a toolkit.',
+    },
+    path: {
+      type: 'array',
+      items: { type: 'string' },
+      title: 'Path',
+      description: 'The keys that lead to the value, one to a line.',
+    },
+  },
+  ['type', 'path'],
+);
+
+/**
+ * A role's settings as Fleet accepts them, described so the editor can give each a field. Fleet
+ * rejects fields it does not know, so each object takes only what is named here.
+ */
+export const settingsSchema = record(
+  {
+    model: {
+      title: 'Model',
+      ...record(
+        {
+          name: {
+            type: 'string',
+            title: 'Name',
+            description: 'A provider and its model, as provider:model.',
+          },
+          config,
+        },
+        ['name'],
+      ),
+    },
+    tools: {
+      type: 'object',
+      title: 'Tools',
+      description: 'Each tool by the alias the model calls it by.',
+      additionalProperties: selection('Tool', 'tool'),
+    },
+    toolkits: {
+      type: 'object',
+      title: 'Toolkits',
+      description: 'Each toolkit by its alias, which comes before its tools’ names.',
+      additionalProperties: selection('Toolkit', 'toolkit'),
+    },
+    workspace: {
+      title: 'Workspace',
+      description: 'Where the role’s tools work.',
+      ...record(
+        {
+          name: {
+            type: 'string',
+            title: 'Name',
+            description: 'A provider and its workspace, as provider:workspace.',
+          },
+          id: {
+            type: 'string',
+            title: 'ID',
+            pattern: '[0-9]{1,39}',
+            description: 'The number of an environment to share. Without one, each agent has its own.',
+          },
+          config,
+        },
+        ['name'],
+      ),
+    },
+    parameters: {
+      type: 'object',
+      title: 'Parameters',
+      description: 'Values a new agent can be given, each by its name.',
+      additionalProperties: record(
+        {
+          title: { type: 'string', title: 'Title' },
+          description: { type: 'string', title: 'Description', contentMediaType: 'text/plain' },
+          target: { title: 'Target', ...target },
+          schema: { title: 'Schema', description: 'A JSON Schema for the value.' },
+        },
+        ['target'],
+      ),
+    },
+    compaction: {
+      title: 'Compaction',
+      ...record({
+        threshold: {
+          type: 'integer',
+          minimum: 0,
+          maximum: 4294967295,
+          title: 'Threshold',
+          description: 'The tokens of context at which it is compacted.',
+        },
+        instructions: { type: 'string', title: 'Instructions', contentMediaType: 'text/plain' },
+      }),
+    },
+  },
+  ['model'],
+);
+
+/**
+ * Settings read from the editor's fields, made fit to send. A parameter's target names a tool
+ * only when it sets a tool, and a toolkit only when it sets a toolkit, whatever was typed in the
+ * other. A role must name its model, and such a target its tool or toolkit.
+ */
+export function fieldSettings(settings) {
+  if (!settings.model?.name) throw new Error('Model: Name: Enter a value.');
+  const parameters = Object.entries(settings.parameters || {}).map(([name, parameter]) => {
+    const { type, path, [type]: alias } = parameter.target;
+    const aliased = type === 'tool' || type === 'toolkit';
+    if (aliased && !alias) throw new Error(`Parameters ${name}: Target: Enter the ${type} it sets.`);
+    return [name, { ...parameter, target: { type, ...(aliased && { [type]: alias }), path } }];
+  });
+  return { ...settings, ...(settings.parameters && { parameters: Object.fromEntries(parameters) }) };
+}
+
+/** A value with its objects' keys in order, so equal settings compare equal as text. */
+function ordered(value) {
+  if (Array.isArray(value)) return value.map(ordered);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, ordered(value[key])]),
+  );
+}
+
+function sameSettings(a, b) {
+  try {
+    return JSON.stringify(ordered(JSON.parse(a))) === JSON.stringify(ordered(JSON.parse(b)));
+  } catch {
+    return a === b;
+  }
+}
+
 export function roleFields(role = { model: { name: '' } }) {
   const {
     name = '',
@@ -64,8 +235,11 @@ export class RoleEdit {
     return this.name || '';
   }
 
+  /** Whether anything differs from the role as loaded. The fields may reorder its settings. */
   get changed() {
-    return JSON.stringify(this.fields) !== JSON.stringify(this.initial);
+    const { settings, ...fields } = this.fields;
+    const { settings: loaded, ...initial } = this.initial;
+    return JSON.stringify(fields) !== JSON.stringify(initial) || !sameSettings(settings, loaded);
   }
 
   get draft() {

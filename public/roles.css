@@ -667,6 +667,15 @@ summary.role-line:active,
   color: var(--muted);
   font-size: 13px;
 }
+.role-settings {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.role-settings-toggle {
+  justify-self: start;
+  margin-left: -10px;
+}
 /* Forms keep to a narrower measure than pages, so fields are not stretched thin. */
 .role-editor,
 .provider-form {
