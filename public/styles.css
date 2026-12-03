@@ -1578,6 +1578,9 @@ summary.trace-line:active,
 .stall-notice .status-dot {
   background: var(--danger);
 }
+.stall-notice.waiting .status-dot {
+  background: var(--faint);
+}
 .stall-notice.retrying .status-dot {
   width: 12px;
   height: 12px;

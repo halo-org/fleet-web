@@ -1,4 +1,5 @@
 import { enter } from './motion.js';
+import { waitingStatus } from './stalled.js';
 import { blobUrl } from './uploads.js';
 import { marked } from '/vendor/marked.js';
 import DOMPurify from '/vendor/purify.js';
@@ -389,7 +390,8 @@ export function relativeTime(time) {
 
 /**
  * Two lines per agent: its title and when it entered its state, then its state and role, or
- * what needs noticing. Rows are keyed by ID so focus and hover survive updates.
+ * what needs noticing. An agent in `stalled` reads as stalled; a stall that ends by itself only
+ * takes the role's place. Rows are keyed by ID so focus and hover survive updates.
  */
 export function renderAgentList(container, agents, activeId, title, roleTitle, stalled, emptyText) {
   const old = new Map(
@@ -398,13 +400,15 @@ export function renderAgentList(container, agents, activeId, title, roleTitle, s
   container.querySelector('.list-empty')?.remove();
   const keep = new Set();
   let position = container.firstElementChild;
+  // A stall's deadline gains or loses its day at midnight.
+  const today = new Date().toDateString();
   for (const agent of agents) {
     let element = old.get(agent.id);
     const time = agent.inbox === 'snoozed' ? agent.until : agent.since;
     const name = title(agent);
     const role = roleTitle(agent.role);
     const stall = stalled.has(agent.id);
-    const signature = `${JSON.stringify(agent)}:${name}:${role}:${relativeTime(time)}:${agent.id === activeId}:${stall}`;
+    const signature = `${JSON.stringify(agent)}:${name}:${role}:${relativeTime(time)}:${agent.id === activeId}:${stall}:${today}`;
     if (!element) {
       element = node('a', 'agent-row');
       element.dataset.id = agent.id;
@@ -417,7 +421,9 @@ export function renderAgentList(container, agents, activeId, title, roleTitle, s
       const meta = node('span', 'agent-meta');
       meta.append(
         node('span', `state-dot ${stall ? 'stalled' : agent.inbox}`),
-        stall ? 'Stalled' : agent.interrupt_pending ? 'Interrupting…' : role,
+        stall
+          ? 'Stalled'
+          : waitingStatus(agent) || (agent.interrupt_pending ? 'Interrupting…' : role),
       );
       const timestamp = node('time', 'agent-time', relativeTime(time));
       timestamp.dateTime = new Date(time).toISOString();

@@ -2,11 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   Resume,
+  deadlineTime,
   findStalled,
+  needsAttention,
   stallNotice,
   stallReason,
   stallStatus,
   stalledRoots,
+  waitingStatus,
 } from '../public/stalled.js';
 import { AgentList } from '../public/state.js';
 
@@ -73,6 +76,7 @@ test('unknown kinds and malformed reasons have no detail', () => {
   assert.deepEqual(stallNotice({ stalled: { kind: 'quota_exhausted' }, stalled_descendants: 0 }), {
     title: 'This agent can’t continue.',
     reason: '',
+    waiting: false,
   });
 });
 
@@ -87,16 +91,134 @@ test('the agent’s own stall leads, and stalls below start general', () => {
   assert.deepEqual(stallNotice(activity(null, 1)), {
     title: 'A subagent can’t continue.',
     reason: '',
+    waiting: false,
   });
   const descendant = { id: '3', stalled: { kind: 'role_not_found', role: 'gone' } };
   assert.deepEqual(stallNotice(activity(null, 2), descendant), {
     title: '2 subagents can’t continue.',
     reason: 'Role “gone” doesn’t exist.',
+    waiting: false,
   });
   assert.deepEqual(stallNotice(activity(toolNotFound, 1), descendant), {
     title: 'This agent and 1 subagent can’t continue.',
     reason: 'Role “broken” uses tool “tools:missing”, which doesn’t exist.',
+    waiting: false,
   });
+});
+
+// Noon on 3 December 2026 in Los Angeles, eight hours behind UTC.
+const clock = {
+  now: Date.UTC(2026, 11, 3, 20),
+  locale: 'en-GB',
+  timeZone: 'America/Los_Angeles',
+};
+const today = Date.UTC(2026, 11, 3, 22, 5);
+const later = Date.UTC(2026, 11, 6, 1, 30);
+const modelError = { kind: 'model_error', model: 'openai:gpt' };
+
+test('a deadline shows as a local time, with its day when that isn’t today', () => {
+  assert.equal(deadlineTime(today, clock), '14:05');
+  assert.equal(deadlineTime(later, clock), '5 Dec, 17:30');
+  // Tonight in Los Angeles is already tomorrow in UTC.
+  const tonight = Date.UTC(2026, 11, 4, 4, 10);
+  assert.equal(deadlineTime(tonight, clock), '20:10');
+  assert.equal(deadlineTime(tonight, { ...clock, timeZone: 'UTC' }), '4 Dec, 4:10');
+});
+
+test('a stall with a deadline waits instead of needing someone', () => {
+  const activity = (changes) => ({ turn: 'active', stalled: modelError, ...changes });
+  assert.deepEqual(stallNotice(activity({ stalled_until: today }), null, clock), {
+    title: 'This agent is waiting until 14:05.',
+    reason: 'Model “openai:gpt” is unavailable until then.',
+    waiting: true,
+  });
+  assert.deepEqual(stallNotice(activity({ stalled_until: later }), null, clock), {
+    title: 'This agent is waiting until 5 Dec, 17:30.',
+    reason: 'Model “openai:gpt” is unavailable until then.',
+    waiting: true,
+  });
+  // Reasons that no deadline fixes keep their sentence, and unknown kinds have none.
+  assert.equal(
+    stallNotice(activity({ stalled: toolNotFound, stalled_until: today }), null, clock).reason,
+    'Role “broken” uses tool “tools:missing”, which doesn’t exist.',
+  );
+  assert.deepEqual(
+    stallNotice(activity({ stalled: { kind: 'quota' }, stalled_until: today }), null, clock),
+    { title: 'This agent is waiting until 14:05.', reason: '', waiting: true },
+  );
+});
+
+test('reasons that can pass are worded for the wait', () => {
+  assert.equal(
+    stallReason({ kind: 'tool_error', tool: 'web:search' }, 'then'),
+    'Tool “web:search” is unavailable until then.',
+  );
+  assert.equal(
+    stallReason({ kind: 'toolkit_error', toolkit: 'linear:default' }, 'then'),
+    'Toolkit “linear:default” is unavailable until then.',
+  );
+  assert.equal(
+    stallReason({ kind: 'tools_error', role: 'triage' }, 'then'),
+    'Role “triage” can’t load its tools and toolkits until then.',
+  );
+  assert.equal(
+    stallReason({ kind: 'unknown_tool_error', alias: 'create_issue', toolkit: 'linear' }, '14:05'),
+    'A call to unknown tool “linear · create_issue” can’t be answered until 14:05.',
+  );
+});
+
+test('a missing or malformed deadline is a stall that needs someone', () => {
+  const attention = {
+    title: 'This agent can’t continue.',
+    reason: 'Model “openai:gpt” can’t be used until its connection or settings are fixed.',
+    waiting: false,
+  };
+  for (const stalled_until of [undefined, null, '1796274300000', NaN, 1e20, {}, true]) {
+    const agent = { stalled: modelError, stalled_until, stalled_descendants: 0 };
+    assert.deepEqual(stallNotice(agent, null, clock), attention);
+    assert.equal(stallStatus(agent, clock).status, 'Stalled');
+    assert.equal(stalledRoots([{ id: '1', ...agent }]).size, 1);
+  }
+  // A deadline without a stall means nothing.
+  assert.equal(stallNotice({ stalled: null, stalled_until: today }, null, clock), null);
+  assert.equal(stallStatus({ stalled: null, stalled_until: today }, clock), null);
+});
+
+test('a stalled subagent’s deadline shows when it is the only one stalled', () => {
+  const descendant = { id: '3', stalled: modelError, stalled_until: today };
+  const below = (stalled_descendants, changes) => ({
+    stalled: null,
+    stalled_descendants,
+    ...changes,
+  });
+  assert.deepEqual(stallNotice(below(1), descendant, clock), {
+    title: 'A subagent is waiting until 14:05.',
+    reason: 'Model “openai:gpt” is unavailable until then.',
+    waiting: true,
+  });
+  // Fleet only counts the others, so they may still need someone.
+  assert.deepEqual(stallNotice(below(2), descendant, clock), {
+    title: '2 subagents can’t continue.',
+    reason: 'Model “openai:gpt” is unavailable until 14:05.',
+    waiting: false,
+  });
+  assert.equal(
+    stallNotice(below(2), { ...descendant, stalled: { kind: 'quota' } }, clock).reason,
+    'One is waiting until 14:05.',
+  );
+  assert.deepEqual(
+    stallNotice(below(1, { stalled: modelError, stalled_until: later }), descendant, clock),
+    {
+      title: 'This agent is waiting until 5 Dec, 17:30, and 1 subagent can’t continue.',
+      reason: 'Model “openai:gpt” is unavailable until then.',
+      waiting: false,
+    },
+  );
+  // The agent's own stall without a deadline leads as before.
+  assert.equal(
+    stallNotice(below(1, { stalled: toolNotFound }), descendant, clock).title,
+    'This agent and 1 subagent can’t continue.',
+  );
 });
 
 test('Trace tells an agent’s own stall from one below it', () => {
@@ -114,6 +236,27 @@ test('Trace tells an agent’s own stall from one below it', () => {
     stallStatus({ stalled: null, stalled_descendants: 3 }).status,
     '3 subagents stalled',
   );
+});
+
+test('Trace shows a waiting subagent’s deadline in place of Stalled', () => {
+  const agent = { stalled: modelError, stalled_until: today, stalled_descendants: 0 };
+  assert.deepEqual(stallStatus(agent, clock), {
+    status: 'Waiting until 14:05',
+    reason: 'Model “openai:gpt” is unavailable until then.',
+  });
+  assert.equal(
+    stallStatus({ ...agent, stalled_until: later }, clock).status,
+    'Waiting until 5 Dec, 17:30',
+  );
+  // Stalls below a waiting agent may need someone, so it says so and its dot stays red.
+  assert.equal(
+    stallStatus({ ...agent, stalled_descendants: 2 }, clock).status,
+    'Waiting until 14:05 · 2 stalled below',
+  );
+  assert.equal(needsAttention(agent), false);
+  assert.equal(needsAttention({ ...agent, stalled_descendants: 1 }), true);
+  assert.equal(needsAttention({ ...agent, stalled_until: null }), true);
+  assert.equal(needsAttention({ stalled: null, stalled_descendants: 0 }), false);
 });
 
 test('descends only into branches that report stalled agents', async () => {
@@ -170,6 +313,30 @@ test('the sidebar marks roots that are stalled or have stalled agents below them
   assert.deepEqual([...marked].sort(), ['2', '3', '5']);
   // The global count is of conversations, not of the stalled agents in them.
   assert.equal(marked.size, 3);
+});
+
+test('the sidebar leaves a root alone when only its own stall waits for a deadline', () => {
+  const waiting = { stalled: modelError, stalled_until: today };
+  const list = new AgentList();
+  list.page({
+    agents: [
+      agent('1', '10', waiting),
+      agent('2', '10', { ...waiting, stalled_descendants: 1 }),
+      // Fleet doesn't say whether stalled agents below have deadlines.
+      agent('3', '10', { stalled_descendants: 1 }),
+      agent('4', '10', { ...waiting, parent: { agent: '3', call: 'delegate' } }),
+      agent('5', '10', { stalled: modelError }),
+    ],
+  });
+  const marked = stalledRoots(list.agents.values());
+  assert.deepEqual([...marked].sort(), ['2', '3', '5']);
+  // The waiting root keeps its place and says when it goes on.
+  assert.deepEqual(list.section('busy', marked).map((agent) => agent.id), ['1']);
+  assert.equal(waitingStatus(list.agents.get('1'), clock), 'Waiting until 14:05');
+  assert.equal(waitingStatus(list.agents.get('5'), clock), '');
+  // Its deadline passes and Fleet clears the stall.
+  list.update({ agents: [agent('1', '11', { stalled_until: null })] }, '11');
+  assert.equal(waitingStatus(list.agents.get('1'), clock), '');
 });
 
 test('a cleared stall unmarks its root until it stalls again', () => {

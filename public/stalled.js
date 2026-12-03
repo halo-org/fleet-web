@@ -2,7 +2,9 @@ import { prepareWrite, request, write } from './api.js';
 import { compare } from './state.js';
 import { toolLabel } from './trace.js';
 
-// Fleet sends a reason's kind and names, never text. Unknown kinds get no detail.
+// Fleet sends a reason's kind and names, never text. Unknown kinds get no detail. Errors a
+// provider can recover from have a second sentence for a stall with a deadline, which Fleet
+// gives no cause for. `until` is the time, or “then” beside a title that names it.
 const reasons = {
   role_not_found: [['role'], ({ role }) => `Role “${role}” doesn’t exist.`],
   model_not_found: [
@@ -36,33 +38,43 @@ const reasons = {
   model_error: [
     ['model'],
     ({ model }) => `Model “${model}” can’t be used until its connection or settings are fixed.`,
+    ({ model }, until) => `Model “${model}” is unavailable until ${until}.`,
   ],
   tool_error: [
     ['tool'],
     ({ tool }) => `Tool “${tool}” can’t be used until its connection or settings are fixed.`,
+    ({ tool }, until) => `Tool “${tool}” is unavailable until ${until}.`,
   ],
   toolkit_error: [
     ['toolkit'],
     ({ toolkit }) =>
       `Toolkit “${toolkit}” can’t be used until its connection or settings are fixed.`,
+    ({ toolkit }, until) => `Toolkit “${toolkit}” is unavailable until ${until}.`,
   ],
   tools_error: [
     ['role'],
     ({ role }) =>
       `Role “${role}” can’t load its tools and toolkits until a connection or settings are fixed.`,
+    ({ role }, until) => `Role “${role}” can’t load its tools and toolkits until ${until}.`,
   ],
   unknown_tool_error: [
     ['alias'],
     ({ alias, toolkit }) =>
       `A call to unknown tool “${toolLabel({ toolkit, tool: alias })}” can’t be answered until its tool provider is fixed.`,
+    ({ alias, toolkit }, until) =>
+      `A call to unknown tool “${toolLabel({ toolkit, tool: alias })}” can’t be answered until ${until}.`,
   ],
 };
 
-/** A short sentence for a stall reason, or '' when this client doesn't know the kind. */
-export function stallReason(reason) {
+/**
+ * A short sentence for a stall reason, or '' when this client doesn't know the kind. `until`
+ * words it for a stall with a deadline.
+ */
+export function stallReason(reason, until = '') {
   if (!Object.hasOwn(reasons, reason?.kind)) return '';
-  const [fields, sentence] = reasons[reason.kind];
-  return fields.every((name) => typeof reason[name] === 'string') ? sentence(reason) : '';
+  const [fields, sentence, waiting] = reasons[reason.kind];
+  if (!fields.every((name) => typeof reason[name] === 'string')) return '';
+  return until && waiting ? waiting(reason, until) : sentence(reason);
 }
 
 const subagents = (count) => (count === 1 ? '1 subagent' : `${count} subagents`);
@@ -73,40 +85,105 @@ export function isStalled(agent) {
 }
 
 /**
- * Root agents to mark in the sidebar: those that are stalled or have stalled agents below them.
- * `held` is the open agent's root, kept while its notice shows, so a retry that stalls again
- * doesn't blink.
+ * When Fleet resumes an agent's own stall by itself, in Unix milliseconds. Null when the stall
+ * waits for a person or the agent isn't stalled.
+ */
+export function stalledUntil(agent) {
+  const until = agent?.stalled ? agent.stalled_until : null;
+  // A number that no date can hold is no deadline either.
+  return typeof until === 'number' && !Number.isNaN(new Date(until).getTime()) ? until : null;
+}
+
+/**
+ * Whether an agent's stall, or one below it, may wait for a person. Fleet only counts the
+ * stalled agents below, so those are taken to need one.
+ */
+export function needsAttention(agent) {
+  return (!!agent?.stalled && stalledUntil(agent) == null) || agent?.stalled_descendants > 0;
+}
+
+/**
+ * A deadline as a short local time, with its day when that isn't today. `clock` sets `now`,
+ * `locale` and `timeZone` in place of the device's.
+ */
+export function deadlineTime(until, { now = Date.now(), locale, timeZone } = {}) {
+  const day = (time) => new Date(time).toLocaleDateString(locale, { timeZone });
+  return new Date(until).toLocaleString(locale, {
+    ...(day(until) === day(now) ? {} : { month: 'short', day: 'numeric' }),
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone,
+  });
+}
+
+/** “Waiting until 14:05” for an agent whose own stall has a deadline, or ''. */
+export function waitingStatus(agent, clock) {
+  const until = stalledUntil(agent);
+  return until == null ? '' : `Waiting until ${deadlineTime(until, clock)}`;
+}
+
+/**
+ * Root agents to mark in the sidebar: those with a stall that may wait for a person. `held` is
+ * the open agent's root, kept while such a notice shows, so a retry that stalls again doesn't
+ * blink.
  */
 export function stalledRoots(agents, held = null) {
   return new Set(
     agents
-      .filter((agent) => !agent.parent && (isStalled(agent) || agent.id === held))
+      .filter((agent) => !agent.parent && (needsAttention(agent) || agent.id === held))
       .map((agent) => agent.id),
   );
 }
 
 /**
  * The conversation's notice for an agent's activity. The agent's own reason leads; otherwise
- * the reason of a stalled descendant, once one has been found.
+ * the reason of a stalled descendant, once one has been found. `waiting` says that everything
+ * stalled has a deadline, so nothing needs a person.
  */
-export function stallNotice(activity, descendant = null) {
+export function stallNotice(activity, descendant = null, clock) {
   if (!isStalled(activity)) return null;
   const below = activity.stalled_descendants > 0 ? activity.stalled_descendants : 0;
-  const title = activity.stalled
-    ? below
-      ? `This agent and ${subagents(below)} can’t continue.`
-      : 'This agent can’t continue.'
-    : below === 1
-      ? 'A subagent can’t continue.'
-      : `${subagents(below)} can’t continue.`;
-  return { title, reason: stallReason(activity.stalled || descendant?.stalled) };
+  const stalled = activity.stalled ? activity : descendant;
+  const until = stalledUntil(stalled);
+  if (until == null) {
+    const title = activity.stalled
+      ? below
+        ? `This agent and ${subagents(below)} can’t continue.`
+        : 'This agent can’t continue.'
+      : below === 1
+        ? 'A subagent can’t continue.'
+        : `${subagents(below)} can’t continue.`;
+    return { title, reason: stallReason(stalled?.stalled), waiting: false };
+  }
+  const time = deadlineTime(until, clock);
+  const reason = stallReason(stalled.stalled, 'then');
+  if (activity.stalled) {
+    const title = below
+      ? `This agent is waiting until ${time}, and ${subagents(below)} can’t continue.`
+      : `This agent is waiting until ${time}.`;
+    return { title, reason, waiting: !below };
+  }
+  if (below === 1) return { title: `A subagent is waiting until ${time}.`, reason, waiting: true };
+  // One subagent's deadline doesn't speak for the others.
+  return {
+    title: `${subagents(below)} can’t continue.`,
+    reason: stallReason(stalled.stalled, time) || `One is waiting until ${time}.`,
+    waiting: false,
+  };
 }
 
 /** A subagent link's status in Trace, or null when nothing in its tree is stalled. */
-export function stallStatus(agent) {
+export function stallStatus(agent, clock) {
+  const count = agent.stalled_descendants > 0 ? agent.stalled_descendants : 0;
+  const waiting = waitingStatus(agent, clock);
+  // Stalls below a waiting agent may need a person, which its own deadline doesn't say.
+  if (waiting)
+    return {
+      status: count ? `${waiting} · ${count} stalled below` : waiting,
+      reason: stallReason(agent.stalled, 'then'),
+    };
   if (agent.stalled) return { status: 'Stalled', reason: stallReason(agent.stalled) };
-  if (!(agent.stalled_descendants > 0)) return null;
-  const count = agent.stalled_descendants;
+  if (!count) return null;
   return { status: count === 1 ? 'Subagent stalled' : `${count} subagents stalled`, reason: '' };
 }
 

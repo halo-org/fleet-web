@@ -1,5 +1,5 @@
 import { node, icon, copyButton, contentText, contentImages, relativeTime } from './render.js';
-import { stallStatus } from './stalled.js';
+import { needsAttention, stallStatus } from './stalled.js';
 import { outputSummary } from './trace.js';
 
 const statuses = {
@@ -169,7 +169,7 @@ export function renderAgentLinks(list, agents, agentTitle) {
     // The time is how long the agent has been in its inbox state, not since it stalled.
     const status = agent.since && !stall ? `${state} · ${relativeTime(agent.since)}` : state;
     const reason = stall?.reason || '';
-    const dot = stall ? 'stalled' : agent.inbox === 'busy' ? 'busy' : 'pending';
+    const dot = needsAttention(agent) ? 'stalled' : agent.inbox === 'busy' ? 'busy' : 'pending';
     item.dot.className = `state-dot ${dot}`;
     setText(item.name, name);
     setText(item.status, status);
