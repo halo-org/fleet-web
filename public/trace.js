@@ -1,11 +1,5 @@
 import { compare } from './state.js';
-
-export function compactText(text, limit = 240) {
-  const compact = String(text ?? '')
-    .replaceAll(/\s+/g, ' ')
-    .trim();
-  return compact.length > limit ? `${compact.slice(0, limit - 1)}…` : compact;
-}
+import { briefEntries, briefValue, compactText } from './values.js';
 
 export function inputSummary(input) {
   if (typeof input === 'string') {
@@ -27,12 +21,9 @@ export function inputSummary(input) {
     'pattern',
     'title',
   ]) {
-    if (input[key] !== undefined) {
-      const value = input[key];
-      return compactText(typeof value === 'string' ? value : JSON.stringify(value));
-    }
+    if (input[key] !== undefined) return compactText(briefValue(input[key]));
   }
-  return compactText(JSON.stringify(input));
+  return compactText(briefEntries(input));
 }
 
 export function toolLabel(call) {
@@ -45,11 +36,20 @@ function contentText(content = []) {
     .join('\n\n');
 }
 
+/** Structured output on a line. Empty output is still output, and is named as such. */
+function structuredSummary(value) {
+  if (value === '') return 'Empty text';
+  const summary = compactText(briefEntries(value)) || briefValue(value);
+  return summary === 'empty' || summary === 'empty list'
+    ? `E${summary.slice(1)}`
+    : summary;
+}
+
 export function outputSummary(output) {
   const text = contentText(output.content);
   return (
     compactText(text) ||
-    (output.structured_content != null && compactText(JSON.stringify(output.structured_content))) ||
+    (output.structured_content != null && structuredSummary(output.structured_content)) ||
     (output.is_error ? 'Tool returned an error' : 'No output')
   );
 }

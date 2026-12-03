@@ -1,5 +1,7 @@
 import { node, icon } from './render.js';
 import { accessLines, providerStatus, readable } from './providers.js';
+import { renderValue } from './value-view.js';
+import { isBlock } from './values.js';
 
 export const providerHref = (name) => `#providers/${encodeURIComponent(name)}`;
 export const pluginHref = (name) => `#plugins/${encodeURIComponent(name)}`;
@@ -116,10 +118,9 @@ export function renderProviderDetails(provider, { managed, onDelete }) {
       section(
         'Configuration',
         config.map(([key, value]) =>
-          detailRow(
-            node('code', 'role-key', key),
-            typeof value === 'string' ? value : JSON.stringify(value),
-          ),
+          isBlock(value)
+            ? detailRow(node('code', 'role-key', key), '', [renderValue(value)])
+            : detailRow(node('code', 'role-key', key), renderValue(value)),
         ),
       ),
     );
@@ -197,7 +198,12 @@ function detailRow(name, value, details = []) {
   const element = node('div', 'role-row');
   const line = node('div', 'role-line');
   line.append(name);
-  if (value) line.append(node('span', 'role-value', value));
+  if (typeof value === 'string') line.append(node('span', 'role-value', value));
+  else if (value) {
+    const shown = node('span', 'role-value');
+    shown.append(value);
+    line.append(shown);
+  }
   element.append(line);
   if (details.length) {
     const body = node('div', 'role-details');

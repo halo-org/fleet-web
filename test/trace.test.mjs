@@ -5,8 +5,8 @@ import {
   backgroundCalls,
   inputSummary,
   outputSummary,
-  compactText,
 } from '../public/trace.js';
+import { compactText } from '../public/values.js';
 import { Conversation } from '../public/state.js';
 
 const text = (text) => ({ type: 'text', text });
@@ -217,7 +217,7 @@ test('background calls list running async calls oldest first, including unloaded
     [
       ['old', '', false],
       ['b', 'Review auth', true],
-      ['c', '{}', true],
+      ['c', '', true],
       ['e', 'sleep 60', true],
     ],
   );
@@ -403,7 +403,12 @@ test('argument summaries handle common fields, JSON fragments, and generic objec
   );
   assert.equal(inputSummary('{"path":"public/app.js"}'), 'public/app.js');
   assert.equal(inputSummary('{"path":'), '{"path":');
-  assert.equal(inputSummary({ arbitrary: 42 }), '{"arbitrary":42}');
+  assert.equal(inputSummary({ arbitrary: 42 }), 'arbitrary 42');
+  assert.equal(
+    inputSummary({ role: 'helper', prompt: 'Check it', images: [] }),
+    'role helper · prompt Check it · images empty list',
+  );
+  assert.equal(inputSummary({ path: ['a', 'b'] }), 'a, b');
   assert.equal(inputSummary({ prompt: 'A long task', title: 'Audit' }), 'Audit');
   assert.equal(inputSummary(undefined), '');
   assert.equal(compactText('first\n  second'), 'first second');
@@ -412,7 +417,10 @@ test('argument summaries handle common fields, JSON fragments, and generic objec
 
 test('result summaries support text, structured-only, empty, and error output', () => {
   assert.equal(outputSummary({ content: [text('first\nsecond')] }), 'first second');
-  assert.equal(outputSummary({ content: [], structured_content: { count: 2 } }), '{"count":2}');
+  assert.equal(outputSummary({ content: [], structured_content: { count: 2 } }), 'count 2');
+  assert.equal(outputSummary({ content: [], structured_content: {} }), 'Empty');
+  assert.equal(outputSummary({ content: [], structured_content: [] }), 'Empty list');
+  assert.equal(outputSummary({ content: [], structured_content: '' }), 'Empty text');
   assert.equal(outputSummary({ content: [] }), 'No output');
   assert.equal(outputSummary({ content: [], is_error: true }), 'Tool returned an error');
 });
