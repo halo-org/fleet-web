@@ -381,48 +381,45 @@ function row(primary, secondary, details = [], collapsible = details.length > 0)
 }
 
 /**
- * A model, tool, toolkit or workspace by the one name the role knows it by. Its other names
- * wait in the opened row, each under a label saying what it is: the provider's item it stands
- * for, and the title its provider gives it when that says more than the name.
+ * A model, tool, toolkit or workspace by the one name the role knows it by. Opening it shows
+ * what its provider says about it, then its other names and its configuration, each under a
+ * label in one column.
  */
-function selectionRow(name, facts, config = {}, lookUp) {
+function selectionRow(name, known, config = {}, lookUp) {
   const settings = Object.keys(config).length;
-  const offered = lookUp && node('div', 'role-offered');
+  const about = lookUp && node('div', 'role-about');
+  const list = facts(known.map(([label, value]) => [label, node('code', '', value)]));
+  if (settings) addFact(list, 'Configuration', renderValue(config));
   const element = row(
     node('code', 'role-key', name),
     settings ? `${settings} ${settings === 1 ? 'setting' : 'settings'}` : '',
-    [
-      ...facts.map(([label, value]) => field(label, node('code', '', value))),
-      offered,
-      settings && labelled('Configuration', renderValue(config)),
-    ].filter(Boolean),
+    [about, list.childElementCount && list].filter(Boolean),
   );
-  if (offered)
-    element.addEventListener('toggle', () => showTools(offered, lookUp, name), { once: true });
+  if (about)
+    element.addEventListener('toggle', () => showTools(about, list, lookUp, name), { once: true });
   return element;
 }
 
-async function showTools(container, lookUp, name) {
-  container.replaceChildren(prose('Loading…'));
+/** Fills in what a tool's or toolkit's provider says of it, once its row is first opened. */
+async function showTools(about, list, lookUp, name) {
+  about.replaceChildren(prose('Loading…'));
   const result = await lookUp().catch(() => ({ status: 'failed' }));
   const message = {
     failed: 'Could not load tools.',
     unknown: `No provider named ${result.provider}.`,
     missing: 'Not offered by its provider.',
   }[result.status];
-  if (message) container.replaceChildren(prose(message));
-  else if (result.tools) container.replaceChildren(toolList(result.tools));
-  else {
-    // A title that only repeats the name in other letters adds nothing to it.
-    const title = result.tool?.title;
-    const said = title?.toLowerCase().replaceAll(/[\s_-]/g, '') === name.toLowerCase().replaceAll(/[\s_-]/g, '');
-    const parts = [
-      title && !said && field('Title', node('span', 'role-tool-title', title)),
-      result.tool?.description && prose(result.tool.description),
-    ].filter(Boolean);
-    if (parts.length) container.replaceChildren(...parts);
-    else container.remove();
-  }
+  about.replaceChildren(...(message ? [prose(message)] : []));
+  // What the provider says comes after the name it goes by, before the configuration.
+  const second = list.children[1] ?? null;
+  if (result.tools) addFact(list, 'Tools', toolList(result.tools), second);
+  const title = result.tool?.title;
+  // A title that only repeats the name in other letters adds nothing to it.
+  const plain = (text) => text.toLowerCase().replaceAll(/[\s_-]/g, '');
+  if (title && plain(title) !== plain(name)) addFact(list, 'Title', node('span', '', title), second);
+  if (result.tool?.description) about.append(prose(result.tool.description));
+  if (list.childElementCount && !list.isConnected) about.after(list);
+  if (!about.childElementCount) about.remove();
 }
 
 function toolList(tools) {
@@ -451,35 +448,42 @@ function parameterRow(role, name, parameter) {
   // A value too long for the row is named here and shown in full when the row is opened.
   if (value !== undefined)
     secondary.append(' = ', isBlock(value) ? compactText(briefValue(value), 48) : renderValue(value));
-  const details = [];
-  if (parameter.title) details.push(field('Name', node('code', '', name)));
-  if (parameter.description) details.push(prose(parameter.description));
+  const list = facts([]);
+  if (parameter.title) addFact(list, 'Name', node('code', '', name));
   if (parameter.schema) {
     // A schema this cannot put in words is shown in full rather than in part.
     const accepts = schemaSummary(parameter.schema);
-    details.push(
-      accepts === null ? labelled('Schema', renderValue(parameter.schema)) : prose(accepts),
-    );
+    if (accepts === null) addFact(list, 'Schema', renderValue(parameter.schema));
+    else addFact(list, 'Accepts', node('span', '', accepts));
   }
-  if (isBlock(value)) details.push(labelled('Value', renderValue(value)));
+  if (isBlock(value)) addFact(list, 'Value', renderValue(value));
+  const details = [
+    parameter.description && prose(parameter.description),
+    list.childElementCount && list,
+  ].filter(Boolean);
   return row(node('span', 'role-label', parameter.title || name), secondary, details);
 }
 
-function field(label, value) {
-  const element = node('p', 'role-field');
-  element.append(node('span', '', label), value);
-  return element;
+/** Labels and their values in one column, as `[label, element]` pairs. */
+function facts(pairs) {
+  const list = node('dl', 'role-facts');
+  for (const [label, value] of pairs) addFact(list, label, value);
+  return list;
+}
+
+function addFact(list, label, value, before = null) {
+  // A value laid out over lines takes the width of the row on a narrow screen.
+  const item = node('div', value.matches('dl, ul, pre, div') ? 'wide' : '');
+  const content = node('dd');
+  content.append(value);
+  item.append(node('dt', '', label), content);
+  list.insertBefore(item, before);
 }
 
 function prose(text) {
   return node('p', 'role-prose', text);
 }
 
-function labelled(label, value) {
-  const element = node('div', 'role-labelled');
-  element.append(node('div', 'role-prose', label), value);
-  return element;
-}
 
 function promptSection(prompt) {
   const element = node('section', 'role-section');
