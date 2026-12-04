@@ -46,6 +46,27 @@ export function icon(name) {
   return span.firstElementChild;
 }
 
+/**
+ * Moves focus for someone who tapped or clicked, without a focus ring: they can see where they
+ * are. The ring returns as soon as they press a key there.
+ */
+const quietFocus = new WeakMap();
+
+export function focusQuietly(element) {
+  if (!element) return;
+  quietFocus.get(element)?.abort();
+  const done = new AbortController();
+  quietFocus.set(element, done);
+  element.classList.add('pointer-focused');
+  element.focus({ preventScroll: true });
+  const clear = () => {
+    element.classList.remove('pointer-focused');
+    done.abort();
+  };
+  element.addEventListener('keydown', clear, { signal: done.signal });
+  element.addEventListener('blur', clear, { signal: done.signal });
+}
+
 export function populateIcons() {
   for (const element of document.querySelectorAll('[data-icon]'))
     element.replaceChildren(icon(element.dataset.icon));
