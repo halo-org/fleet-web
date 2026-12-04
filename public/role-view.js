@@ -58,8 +58,12 @@ export function renderRole(container, role, onNewAgent, loadTools) {
     section(
       'Tools',
       tools.map(([alias, tool]) =>
-        selectionRow(alias, [['Tool', tool.name]], tool.config, () =>
-          lookUpTools(loadTools, 'tool', tool.name),
+        selectionRow(
+          alias,
+          [['Tool', tool.name]],
+          tool.config,
+          () => lookUpTools(loadTools, 'tool', tool.name),
+          tool.hidden,
         ),
       ),
       'No tools',
@@ -68,8 +72,12 @@ export function renderRole(container, role, onNewAgent, loadTools) {
       section(
         'Toolkits',
         toolkits.map(([alias, toolkit]) =>
-          selectionRow(alias, [['Toolkit', toolkit.name]], toolkit.config, () =>
-            lookUpTools(loadTools, 'toolkit', toolkit.name),
+          selectionRow(
+            alias,
+            [['Toolkit', toolkit.name]],
+            toolkit.config,
+            () => lookUpTools(loadTools, 'toolkit', toolkit.name),
+            toolkit.hidden,
           ),
         ),
       ),
@@ -383,15 +391,18 @@ function row(primary, secondary, details = [], collapsible = details.length > 0)
 /**
  * A model, tool, toolkit or workspace by the one name the role knows it by. Opening it shows
  * what its provider says about it, then its other names and its configuration, each under a
- * label in one column.
+ * label in one column. A tool or toolkit the role hides from the model says so beside its name.
  */
-function selectionRow(name, known, config = {}, lookUp) {
+function selectionRow(name, known, config = {}, lookUp, hidden = false) {
   const settings = Object.keys(config).length;
   const about = lookUp && node('div', 'role-about');
   const list = facts(known.map(([label, value]) => [label, node('code', '', value)]));
   if (settings) addFact(list, 'Configuration', renderValue(config));
+  const key = new DocumentFragment();
+  key.append(node('code', 'role-key', name));
+  if (hidden) key.append(node('span', 'role-badge', 'Hidden'));
   const element = row(
-    node('code', 'role-key', name),
+    key,
     settings ? `${settings} ${settings === 1 ? 'setting' : 'settings'}` : '',
     [about, list.childElementCount && list].filter(Boolean),
   );
