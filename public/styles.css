@@ -448,7 +448,10 @@ textarea::placeholder {
     color: var(--text);
   }
 }
-.shelf-row:active,
+/*
+ * Only the chosen row is marked. A press draws nothing of its own, since a phone holds the
+ * pressed state a moment after the tap and it would linger on a row just turned off.
+ */
 .shelf-row[aria-pressed='true'] {
   background: var(--selected);
   color: var(--text);
