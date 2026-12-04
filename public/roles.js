@@ -293,9 +293,9 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
   } else if (kind === 'toggle') {
     control = node('input', 'parameter-toggle');
     control.type = 'checkbox';
+    // A switch left unset shows its default, which is off unless the schema says otherwise.
     set = (value) => {
-      control.checked = value === true;
-      control.indeterminate = value === undefined;
+      control.checked = (value === undefined ? schema.default : value) === true;
     };
     read = () => control.checked;
   } else if (kind === 'options') {
@@ -429,9 +429,14 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
   };
   // A value that was saved and not edited is sent as it was, whatever it holds.
   const kept = () => !edited && Object.hasOwn(initial, name);
-  // A required list may be emptied on purpose, but not left as it was found.
+  // A required list may be emptied on purpose, but not left as it was found. A switch always
+  // shows an answer, so the one it shows is what is sent.
   const missing = () =>
-    !!definition.required && !kept() && kind !== 'group' && blank() && !(listed && changed);
+    !!definition.required &&
+    !kept() &&
+    !['group', 'toggle'].includes(kind) &&
+    blank() &&
+    !(listed && changed);
   /** What an empty field stands for: nothing given, or a list or object given with nothing in it. */
   const state = () => {
     if (missing()) return '';
@@ -447,6 +452,8 @@ export function parameterField(name, definition, initial, prefix = 'parameter') 
     if (sent === undefined || sent === null) {
       if (options) return '';
       if (hasDefault && !changed) return 'Role default';
+      // A switch shows its default, so it says that is what it is showing.
+      if (kind === 'toggle' && schema.default !== undefined && !changed) return 'Default';
       return kind === 'toggle' || listed ? 'Not set' : '';
     }
     if (!listed || sent === true) return '';
