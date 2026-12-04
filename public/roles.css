@@ -398,9 +398,6 @@
 .parameter-toggle:checked::before {
   translate: 13px;
 }
-.parameter-toggle:indeterminate::before {
-  translate: 6.5px;
-}
 @media (forced-colors: active) {
   .parameter-toggle {
     border: 1px solid ButtonText;
