@@ -729,6 +729,13 @@ summary.role-line:active {
 .role-prompt p {
   margin: 0 0 0.75em;
 }
+/* A tag that marks a part of the prompt is set apart from the prose it marks. */
+.role-prompt .prompt-tag {
+  margin: 0 0 0.5em;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
 .role-prompt .code-block {
   margin: 10px 0;
 }
