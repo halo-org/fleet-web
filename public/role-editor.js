@@ -22,7 +22,7 @@ const selection = (title, item) =>
       hidden: {
         type: 'boolean',
         title: 'Hidden',
-        description: 'Kept in the role, but not shown to the model.',
+        description: 'Not offered to the model. Other tools of the role can still call it.',
       },
       config,
     },
