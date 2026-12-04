@@ -1,3 +1,5 @@
+import { focusQuietly } from './render.js';
+
 const sheet = matchMedia('(max-width: 600px)');
 
 /**
@@ -7,6 +9,12 @@ const sheet = matchMedia('(max-width: 600px)');
 export function enableMenu({ button, menu, available }) {
   const items = () =>
     [...menu.querySelectorAll('[role=menuitem]')].filter((item) => !item.closest('[hidden]'));
+  // Whether the button was pressed with a pointer rather than a key. Its click comes before the
+  // menu opens.
+  let pointer = false;
+  button.addEventListener('click', (event) => {
+    pointer = event.detail > 0;
+  });
 
   menu.addEventListener('beforetoggle', (event) => {
     if (event.newState !== 'open') return;
@@ -24,7 +32,8 @@ export function enableMenu({ button, menu, available }) {
     button.setAttribute('aria-expanded', String(open));
     // A popover lets taps through to the page. Under a sheet they should only dismiss it.
     document.documentElement.classList.toggle('sheet-open', open && sheet.matches);
-    if (open) items()[0]?.focus({ preventScroll: true });
+    if (open && pointer) focusQuietly(items()[0]);
+    else if (open) items()[0]?.focus({ preventScroll: true });
   });
   menu.addEventListener('keydown', (event) => {
     // Closing returns focus to the button, so Tab continues from there.

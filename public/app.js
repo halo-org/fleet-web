@@ -43,6 +43,7 @@ import { renderTrace } from './trace-render.js';
 import { renderBackground } from './background.js';
 import {
   node,
+  focusQuietly,
   icon,
   populateIcons,
   renderEvents,
@@ -2029,7 +2030,11 @@ function closeSidebar() {
   placeStatus(false);
 }
 
-function openSidebar() {
+/**
+ * Opens the drawer or shows the docked sidebar, and moves focus into it. Opened with a tap,
+ * a click or a swipe, the focus draws no ring.
+ */
+function openSidebar(pointer = false) {
   if (mobile.matches) {
     document.body.classList.add('sidebar-open');
     $('open-sidebar').setAttribute('aria-expanded', 'true');
@@ -2037,13 +2042,15 @@ function openSidebar() {
     $('sidebar').inert = false;
     placeStatus(true);
   } else dockSidebar(true);
-  $('close-sidebar').focus({ preventScroll: true });
+  if (pointer) focusQuietly($('close-sidebar'));
+  else $('close-sidebar').focus({ preventScroll: true });
 }
 
-function hideSidebar() {
+function hideSidebar(pointer = false) {
   if (mobile.matches) closeSidebar();
   else dockSidebar(false);
-  $('open-sidebar').focus({ preventScroll: true });
+  if (pointer) focusQuietly($('open-sidebar'));
+  else $('open-sidebar').focus({ preventScroll: true });
 }
 
 /** Shows or hides the docked sidebar on larger screens, and remembers the choice. */
@@ -2210,9 +2217,13 @@ $('settings').onclick = () => $('settings-dialog').showModal();
 // A link to the page already open changes no address, so the dialog is closed here.
 for (const link of $('settings-dialog').querySelectorAll('a'))
   link.onclick = () => $('settings-dialog').close();
-$('open-sidebar').onclick = openSidebar;
-$('close-sidebar').onclick = $('backdrop').onclick = hideSidebar;
-enableSidebarSwipe(openSidebar, hideSidebar);
+// A click with no detail came from a key.
+$('open-sidebar').onclick = (event) => openSidebar(event.detail > 0);
+$('close-sidebar').onclick = $('backdrop').onclick = (event) => hideSidebar(event.detail > 0);
+enableSidebarSwipe(
+  () => openSidebar(true),
+  () => hideSidebar(true),
+);
 enableSheets();
 mobile.addEventListener('change', closeSidebar);
 $('jump-latest').onclick = () => {

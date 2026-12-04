@@ -166,6 +166,13 @@ select {
 :focus-visible {
   outline: 2px solid var(--accent);
 }
+/* Focus moved after a tap or a click draws no ring until a key is pressed there. */
+.pointer-focused:focus-visible {
+  outline-color: transparent;
+}
+.menu [role='menuitem'].pointer-focused:focus-visible:not(:hover, :active) {
+  background: none;
+}
 a {
   color: inherit;
   text-decoration: none;
