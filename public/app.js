@@ -72,6 +72,8 @@ let listController;
 let listStatus = 'connecting';
 let viewError = null;
 let settledNext;
+// Whether every page of unsettled agents has arrived, so an empty Ready list means none.
+let listComplete = false;
 let settledLoaded = false;
 let settledLoading = false;
 let focused = null;
@@ -358,6 +360,15 @@ function focusedRoot() {
   return (focused.root = id);
 }
 
+/**
+ * What an empty Ready list says. It says nothing beside pinned agents or until it is known
+ * which agents there are, so it never reads as an all-clear while something may be missing.
+ */
+function readyEmptyText(none, pinned) {
+  if (pinned || !listComplete || (none && !settledLoaded)) return '';
+  return none ? 'No agents yet' : 'Nothing waiting for you';
+}
+
 function renderSidebar() {
   const none = !list.agents.values().some((agent) => !agent.parent);
   const stalled = stalledRoots(list.agents.values(), focused?.stallShown ? focusedRoot() : null);
@@ -369,7 +380,7 @@ function renderSidebar() {
     const agents = list.section(inbox, stalled);
     const empty =
       inbox === 'pending'
-        ? none && 'No agents yet'
+        ? readyEmptyText(none, pinned.length > 0)
         : inbox === 'settled' && settledLoading
           ? 'Loading…'
           : `No ${views[inbox].toLowerCase()} agents`;
@@ -867,6 +878,7 @@ async function connectList(resume = true) {
     const first = await read('/agents?inbox=unsettled&direction=backward&limit=100', controller);
     if (controller.signal.aborted) return;
     list = new AgentList(list.deleted);
+    listComplete = false;
     settledLoaded = false;
     settledNext = undefined;
     list.page(first.data);
@@ -903,7 +915,12 @@ async function connectList(resume = true) {
       renderSidebar();
       next = page.data.next;
     }
-    if (sidebarView === 'settled') void loadSettled();
+    if (controller.signal.aborted) return;
+    listComplete = true;
+    renderSidebar();
+    // With no agent out of settled, its first page says whether there are any agents at all.
+    const none = !list.agents.values().some((agent) => !agent.parent);
+    if (sidebarView === 'settled' || none) void loadSettled();
   } catch (error) {
     if (controller.signal.aborted) return;
     listStatus = 'offline';
