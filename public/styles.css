@@ -395,8 +395,6 @@ textarea::placeholder {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
-  /* Rows brought into view by focus stop below the heading held at the top. */
-  scroll-padding-top: 38px;
   padding: 2px 10px 12px calc(10px + var(--safe-left));
 }
 /* Pins and the agents waiting for the reader need no headings. A line sets them apart. */
@@ -411,32 +409,6 @@ textarea::placeholder {
   min-height: 32px;
   width: 100%;
   text-align: left;
-}
-.view-heading {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  min-height: 34px;
-  margin: 0 -4px 2px 0;
-  padding-left: 10px;
-  background: var(--sidebar);
-}
-.view-heading h2 {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-}
-.view-heading .icon-button {
-  width: 30px;
-  height: 30px;
-}
-.view-heading svg {
-  width: 13px;
-  height: 13px;
 }
 /*
  * Agents that need nothing from the reader wait behind these rows. Choosing one lists its
@@ -469,9 +441,6 @@ textarea::placeholder {
   font-weight: 500;
   text-align: left;
   outline-offset: -2px;
-  transition:
-    background-color 0.2s,
-    color var(--quick);
 }
 @media (hover: hover) {
   .shelf-row:hover {
@@ -483,7 +452,14 @@ textarea::placeholder {
 .shelf-row[aria-pressed='true'] {
   background: var(--selected);
   color: var(--text);
-  transition-duration: 0s;
+}
+/* Forced colors drop the background, so the chosen row is marked in the system's colors. */
+@media (forced-colors: active) {
+  .shelf-row[aria-pressed='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
 }
 .count {
   font-variant-numeric: tabular-nums;
@@ -2571,9 +2547,6 @@ label.settings-row {
   .shelf-row {
     min-height: 38px;
     font-size: 14px;
-  }
-  .view-heading h2 {
-    font-size: 13px;
   }
   .conversation {
     padding: var(--status-space) 16px 20px;

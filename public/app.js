@@ -377,8 +377,6 @@ function renderSidebar() {
     $(`list-${inbox}`).hidden = inbox !== sidebarView;
     if (inbox === 'busy' || inbox === 'snoozed') $(`count-${inbox}`).textContent = agents.length;
   }
-  $('view-heading').hidden = sidebarView === 'pending';
-  $('view-name').textContent = views[sidebarView] || '';
   for (const button of $('agent-shelf').children)
     button.setAttribute('aria-pressed', String(button.dataset.view === sidebarView));
   // A row that moved to a list that is not showing takes focus to the way to that list.
@@ -386,7 +384,8 @@ function renderSidebar() {
     const row = $('agent-lists').querySelector(`.agent-row[data-id="${active.dataset.id}"]`);
     const away = row?.closest('[hidden]');
     const way = $('agent-shelf').querySelector(`[data-view="${row?.parentElement.id.slice(5)}"]`);
-    (away ? way || $('view-close') : row)?.focus({ preventScroll: true });
+    const shown = $('agent-shelf').querySelector('[aria-pressed="true"]');
+    (away ? way || shown : row)?.focus({ preventScroll: true });
   }
   document.body.classList.toggle('agents-stalled', stalled.size > 0);
   $('open-sidebar').setAttribute(
@@ -2138,11 +2137,6 @@ $('more-settled').onclick = loadSettled;
 for (const button of $('agent-shelf').children)
   button.onclick = () =>
     showAgents(button.dataset.view === sidebarView ? 'pending' : button.dataset.view);
-$('view-close').onclick = () => {
-  const from = $('agent-shelf').querySelector(`[data-view="${sidebarView}"]`);
-  showAgents('pending');
-  from.focus({ preventScroll: true });
-};
 $('background').addEventListener('click', showCall);
 $('trace').onclick = toggleTrace;
 // Opening a row's details is reading, so new activity stops pulling the view to the end.
