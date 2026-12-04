@@ -204,14 +204,14 @@
 .field-list:empty {
   display: none;
 }
-/* Rows keep clear of the card's edge, and so do the lines between them. */
+/* Rows keep clear of the card's edge. The lines between them run its full width. */
 .field-list > .parameter-field,
 .field-list > .provider-config > .parameter-field,
 .field-list > p,
 .field-list > .provider-config > p,
 .parameter-entry > .parameter-group > .parameter-field {
-  margin: 0 14px;
-  padding: 9px 0;
+  margin: 0;
+  padding: 10px 16px;
 }
 .field-list > :not(:first-child, .provider-config),
 .field-list > .provider-config:not(:first-child, :empty) > :first-child,
@@ -474,8 +474,8 @@
   text-align: left;
 }
 /*
- * What is read is laid out as what is edited: a card of rows under each heading. The rows of a
- * list to choose from light up whole, so they keep clear of the card's edge instead of lines.
+ * Read pages and forms share one layout. Each section is a card inside the page's margin, with
+ * a line between its rows, under a heading set in line with the text in the card.
  */
 .role-list,
 .role-rows,
@@ -483,7 +483,8 @@
 .connection-card {
   min-width: 0;
   margin: 0;
-  padding: 4px;
+  padding: 0;
+  overflow: hidden;
   border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow:
@@ -491,32 +492,18 @@
     0 1px 2px #0000000a;
   list-style: none;
 }
-/*
- * One edge for all text. Cards reach past it by their own padding, so a title, a heading and
- * the rows inside a card all start in line.
- */
-.role-list,
-.role-rows,
-.provider-group > .provider-rows,
-.connection-card,
-.role-prompt,
-:is(.role-editor, .provider-form) .field-list,
-.field-sections > .parameter-field > .parameter-composite > :is(.parameter-group, .parameter-entries),
-.form-footer {
-  margin-inline: -14px;
-}
-.field-sections > .parameter-field > textarea {
-  width: calc(100% + 28px);
-  margin-inline: -14px;
+.role-list > li + li,
+.role-rows > * + *,
+.provider-rows > li + li {
+  border-top: 1px solid var(--line);
 }
 .role-entry {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  min-height: 40px;
+  gap: 2px;
+  min-height: 48px;
   justify-content: center;
-  padding: 6px 10px;
-  border-radius: 8px;
+  padding: 10px 16px;
   outline-offset: -2px;
 }
 .role-entry:active {
@@ -609,16 +596,21 @@
   align-items: center;
   justify-content: space-between;
   min-height: 20px;
-  margin: 0 0 6px;
-  padding: 0;
+  margin: 0 0 8px;
+  padding: 0 16px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
+.role-section-heading h2 {
+  margin: 0;
+  padding: 0;
+}
 .role-section-heading .icon-button {
   width: 24px;
   height: 24px;
+  margin-right: -4px;
 }
 .role-section-heading svg {
   width: 14px;
@@ -630,10 +622,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 8px;
-  min-height: 28px;
-  padding: 4px 10px;
-  border-radius: 8px;
+  gap: 2px 12px;
+  min-height: 42px;
+  padding: 10px 16px;
   font-size: 13px;
   list-style: none;
   outline-offset: -2px;
@@ -685,14 +676,39 @@ summary.role-line:active {
   overflow-wrap: anywhere;
 }
 .role-details {
-  padding: 2px 10px 10px;
+  display: grid;
+  gap: 10px;
+  padding: 0 16px 14px;
 }
-.role-details > * + * {
-  margin-top: 6px;
+/* What an opened row holds: a few words about it, then labels and values in one column. */
+.role-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);
+  gap: 7px 16px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.role-facts > div {
+  display: contents;
+}
+.role-facts dt {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 19.5px;
+}
+.role-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.role-about {
+  display: grid;
+  gap: 6px;
 }
 .role-error pre {
-  margin: 0 -14px;
-  padding: 10px 14px;
+  margin: 0;
+  padding: 10px 16px;
   border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow:
@@ -705,7 +721,7 @@ summary.role-line:active {
 }
 /* A system prompt reads as written: a card of Markdown at the size of the page's rows. */
 .role-prompt {
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow:
@@ -743,7 +759,8 @@ summary.role-line:active {
 .role-prose,
 .role-field {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -752,16 +769,12 @@ summary.role-line:active {
   display: flex;
   gap: 8px;
 }
-.role-labelled {
-  display: grid;
-  gap: 4px;
-}
 .role-field > code {
   color: var(--text);
 }
 .role-empty {
   margin: 0;
-  padding: 5px 10px;
+  padding: 12px 16px;
   font-size: 13px;
   color: var(--muted);
 }
@@ -798,16 +811,6 @@ summary.role-line:active {
   flex: 1 1 12em;
   min-width: 0;
   color: var(--muted);
-}
-.role-offered {
-  display: grid;
-  gap: 6px;
-}
-.role-tool-title {
-  margin: 0;
-  color: var(--text);
-  font-size: 12px;
-  overflow-wrap: anywhere;
 }
 .role-error p {
   margin: 0 0 12px;
@@ -861,6 +864,9 @@ summary.role-line:active {
 .field-sections > .parameter-field {
   grid-template-columns: minmax(0, 1fr);
 }
+.field-sections > .parameter-field > :is(.parameter-heading, .parameter-description) {
+  padding-inline: 16px;
+}
 .field-sections > .parameter-field > .parameter-heading {
   min-height: 20px;
   color: var(--muted);
@@ -870,6 +876,7 @@ summary.role-line:active {
 }
 .field-sections > .parameter-field > .parameter-description {
   margin-top: 1px;
+  padding-bottom: 2px;
 }
 .field-sections > .parameter-field > :is(textarea, fieldset) {
   margin-top: 6px;
@@ -905,8 +912,8 @@ summary.role-line:active {
     0 1px 2px #0000000a;
 }
 .field-sections > .parameter-field > .parameter-composite > .parameter-group > .parameter-field {
-  margin: 0 14px;
-  padding: 9px 0;
+  margin: 0;
+  padding: 10px 16px;
 }
 .field-sections
   > .parameter-field
@@ -935,7 +942,7 @@ summary.role-line:active {
   justify-content: space-between;
   gap: 6px;
   min-height: 36px;
-  padding: 3px 6px 3px 14px;
+  padding: 4px 8px 4px 16px;
 }
 .parameter-entry-label {
   color: var(--muted);
@@ -993,8 +1000,8 @@ summary.role-line:active {
   position: sticky;
   bottom: 0;
   z-index: 1;
-  margin-top: 24px;
-  padding: 12px 14px 16px;
+  margin: 24px -2px 0;
+  padding: 12px 2px 16px;
   border-top: 1px solid var(--line);
   background: var(--bg);
 }
@@ -1027,8 +1034,7 @@ summary.role-line:active {
     font-size: 22px;
   }
   .role-entry {
-    min-height: 48px;
-    padding: 8px 10px;
+    min-height: 56px;
   }
   .role-entry-title {
     font-size: 15px;
@@ -1037,10 +1043,21 @@ summary.role-line:active {
     font-size: 13px;
   }
   .role-line {
-    min-height: 38px;
-    padding-top: 8px;
-    padding-bottom: 8px;
+    min-height: 48px;
+    padding-top: 12px;
+    padding-bottom: 12px;
     font-size: 14px;
+  }
+  .role-facts {
+    grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr);
+    font-size: 14px;
+  }
+}
+@media (max-width: 600px) {
+  .role-facts > .wide {
+    display: grid;
+    grid-column: 1 / -1;
+    gap: 3px;
   }
   .role-start {
     min-height: 44px;
@@ -1049,7 +1066,6 @@ summary.role-line:active {
   .role-field,
   .role-empty,
   .role-tool-list li,
-  .role-tool-title,
   .role-prompt {
     font-size: 13px;
   }
