@@ -81,16 +81,35 @@ const escapeHtml = (text) =>
 // An autolink is a URL or an email address in angle brackets. Anything else in them is a tag.
 const autolink =
   /^<(?:[a-zA-Z][a-zA-Z0-9+.-]{1,31}:\/\/[^\s<>]*|mailto:[^\s<>]+|[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+)>/;
-const tagLike = /^<\/?[A-Za-z][\w:.-]*(?:\s[^<>]*)?\/?>/;
+const tagLike = /^<\/?[A-Za-z][\w:.-]*(?:[ \t][^<>\n]*)?\/?>/;
+const tagLine = /^ {0,3}(<\/?[A-Za-z][\w:.-]*(?:[ \t][^<>\n]*)?\/?>)[ \t]*(?:\n|$)/;
+// Where a line holding only a tag starts inside a paragraph, so the paragraph ends before it.
+const tagLineAfter = /\n {0,3}<\/?[A-Za-z][\w:.-]*(?:[ \t][^<>\n]*)?\/?>[ \t]*(?:\n|$)/;
 
 /**
  * Markdown for text a model is given, such as a system prompt, shown as an author wrote it.
  * Prompts mark their parts with tags of their own, such as <instructions>, so tags stay text,
- * Markdown between them still reads as Markdown, and a checkbox or an image keeps its marks.
- * Its headings rank below the heading of the section it is shown in.
+ * a tag on a line of its own stands apart from the paragraphs around it, Markdown between tags
+ * still reads as Markdown, and a checkbox or an image keeps its marks. Lines wrapped by hand
+ * join into their paragraph. Headings rank below the heading of the section they are shown in.
  */
 const literalMarked = new Marked({
-  breaks: true,
+  extensions: [
+    {
+      name: 'tagLine',
+      level: 'block',
+      start(src) {
+        const match = tagLineAfter.exec(src);
+        return match ? match.index + 1 : undefined;
+      },
+      tokenizer(src) {
+        const match = tagLine.exec(src);
+        if (match && !autolink.test(match[1]))
+          return { type: 'tagLine', raw: match[0], text: match[1] };
+      },
+      renderer: (token) => `<p class="prompt-tag">${escapeHtml(token.text)}</p>\n`,
+    },
+  ],
   tokenizer: {
     html: () => undefined,
     tag(src) {
@@ -108,14 +127,11 @@ const literalMarked = new Marked({
   },
 });
 
-/**
- * Text as sanitized Markdown. With `literal`, tags are shown as text and single line breaks are
- * kept, as an author laid them out.
- */
+/** Text as sanitized Markdown. With `literal`, tags are shown as text, as in a prompt. */
 export function markdown(text, { literal = false } = {}) {
   const element = node('div', 'markdown');
   const html = literal
-    ? literalMarked.parse(text, { async: false })
+    ? literalMarked.parse(text, { breaks: false, async: false })
     : marked.parse(text, { breaks: false, async: false });
   element.innerHTML = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
