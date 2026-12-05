@@ -120,6 +120,9 @@ function access(key, value) {
   if (key === 'workspaces' && value === true) return [{ text: 'Use workspaces' }];
   if (key === 'roles' && value === true) return [{ text: 'Read and write roles', risk: true }];
   if (key === 'roles' && value === 'read') return [{ text: 'Read roles' }];
+  // Agents follow the skills they load, so writing one changes what those agents do.
+  if (key === 'skills' && value === true) return [{ text: 'Read and write skills', risk: true }];
+  if (key === 'skills' && value === 'read') return [{ text: 'Read skills' }];
   if (key === 'registry' && value === true)
     return [{ text: 'Manage plugins and providers, with full control of Fleet', risk: true }];
   if (key === 'registry' && value === 'read') return [{ text: 'View plugins and providers' }];
