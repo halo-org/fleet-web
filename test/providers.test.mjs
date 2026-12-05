@@ -86,12 +86,15 @@ test('describes each capability in plain words', () => {
   );
 });
 
-test('marks running any program, writing roles and managing plugins as high risk', () => {
-  assert.deepEqual(accessLines({ process: true, roles: true, registry: true }), [
+test('marks running any program, writing roles and skills and managing plugins as high risk', () => {
+  assert.deepEqual(accessLines({ process: true, roles: true, skills: true, registry: true }), [
     { text: 'Run any program on the server', risk: true },
     { text: 'Read and write roles', risk: true },
+    { text: 'Read and write skills', risk: true },
     { text: 'Manage plugins and providers, with full control of Fleet', risk: true },
   ]);
+  assert.deepEqual(accessLines({ skills: 'read' }), [{ text: 'Read skills' }]);
+  assert.deepEqual(accessLines({ skills: false }), []);
 });
 
 test('spells out each allowed command', () => {
