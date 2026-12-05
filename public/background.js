@@ -23,7 +23,7 @@ function createCall() {
 }
 
 /** Trace's index of async calls still running. Rows are keyed so focus survives updates. */
-export function renderBackground(container, calls, agentId, agentTitle) {
+export function renderBackground(container, calls, agentId, agentTitle, roleTitle) {
   container.hidden = !calls.length;
   const list = container.querySelector('.background-list');
   const old = new Map([...list.children].map((item) => [item.dataset.id, item]));
@@ -46,7 +46,7 @@ export function renderBackground(container, calls, agentId, agentTitle) {
     item.link.dataset.call = call.id;
     item.link.title = 'Show call';
     item.link.setAttribute('aria-label', [call.name, summary, 'Show call'].filter(Boolean).join(' · '));
-    renderAgentLinks(item.agents, call.children, agentTitle);
+    renderAgentLinks(item.agents, call.children, agentTitle, roleTitle);
     item.agents.hidden = !call.children.length;
     keep.add(item);
     if (item !== position) list.insertBefore(item, position);

@@ -135,6 +135,12 @@ function roleTitle(name) {
   return rolePicker.roleTitle(name);
 }
 
+// Trace names agents' roles too, so it is drawn again once their titles are known.
+function showRoleTitles() {
+  renderSidebar();
+  scheduleRender(false);
+}
+
 function title(agent) {
   const metadata = agent.id === focused?.id ? newestMetadata(agent, focused.log.metadata) : agent;
   return agentTitle(metadata, roleTitle(metadata.role));
@@ -480,6 +486,13 @@ function renderInboxStatus(summary, known) {
   }
 }
 
+function renderRoleLink(link, role) {
+  const text = role ? roleTitle(role) : '';
+  link.hidden = !role;
+  if (link.textContent !== text) link.textContent = text;
+  if (role) link.href = `#roles/${encodeURIComponent(role)}`;
+}
+
 function renderHeader() {
   const summary = focused && list.agents.get(focused.id);
   const known = !!focused?.log.metadata;
@@ -520,10 +533,9 @@ function renderHeader() {
   $('trace').hidden = !known;
   $('trace').setAttribute('aria-pressed', String(trace));
   renderInboxStatus(parent ? null : summary, known && !parent);
-  const role = focused?.log.metadata?.role;
-  $('composer-role').hidden = !role;
-  $('composer-role').textContent = roleTitle(role || '');
-  if (role) $('composer-role').href = `#roles/${encodeURIComponent(role)}`;
+  const role = focused?.log.metadata?.role || summary?.role;
+  renderRoleLink($('composer-role'), parent ? '' : role);
+  renderRoleLink($('subagent-role'), parent ? role : '');
   $('role-picker').inert = sending;
   $('conversation').classList.toggle('trace-view', trace);
   attachments.render();
@@ -725,7 +737,7 @@ function renderHistory(view) {
       list.children(view.id),
       view.log.activity,
     );
-    renderTrace($('events'), view.traceRows, view.traceExpanded, title);
+    renderTrace($('events'), view.traceRows, view.traceExpanded, title, roleTitle);
   } else {
     // A message that takes the place of its preview or pending bubble must not arrive twice.
     const live =
@@ -741,7 +753,7 @@ function renderBackgroundCalls(view) {
   const calls = backgroundCalls(view.events || [], view.log.tools.values(), list.children(view.id));
   const section = $('background');
   const active = section.contains(document.activeElement) ? document.activeElement : null;
-  renderBackground(section, trace ? calls : [], view.id, title);
+  renderBackground(section, trace ? calls : [], view.id, title, roleTitle);
   // Moving a row drops its focus, and a finished call takes its links with it.
   if (active && (document.activeElement !== active || section.hidden)) {
     const target = section.hidden
@@ -1159,7 +1171,7 @@ async function openAgent(id, call) {
   $('working-indicator').hidden = true;
   $('stall-notice').hidden = true;
   $('background-hint').hidden = true;
-  renderBackground($('background'), [], id, title);
+  renderBackground($('background'), [], id, title, roleTitle);
   $('conversation-empty').hidden = true;
   $('older-events').hidden = true;
   $('older-events').disabled = false;
@@ -1447,7 +1459,7 @@ async function deleteRole(view) {
       saveLocal('role-drafts', roleDrafts);
     }
     rolePicker.forms.delete(edit.name);
-    void rolePicker.load().then(renderSidebar);
+    void rolePicker.load().then(showRoleTitles);
     if (roleView === view) {
       view.confirmation?.dialog.close();
       location.hash = '#roles';
@@ -1514,7 +1526,7 @@ async function saveRole(event, view) {
     saveLocal('role-drafts', roleDrafts);
     // The role's parameters may have changed, so its form is drawn again when next chosen.
     rolePicker.forms.delete(name);
-    void rolePicker.load().then(renderSidebar);
+    void rolePicker.load().then(showRoleTitles);
     if (roleView === view) location.hash = `#roles/${encodeURIComponent(name)}`;
     return;
   } catch (error) {
@@ -2078,7 +2090,7 @@ function dockSidebar(shown) {
 }
 
 populateIcons();
-void rolePicker.load().then(renderSidebar);
+void rolePicker.load().then(showRoleTitles);
 $('composer').value = drafts.new || '';
 $('attach-image').onclick = () => $('image-files').click();
 $('image-files').onchange = () => {

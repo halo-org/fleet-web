@@ -140,7 +140,7 @@ function updateSection(section) {
 }
 
 /** Links to agents, keyed by ID so focus and position survive status updates. */
-export function renderAgentLinks(list, agents, agentTitle) {
+export function renderAgentLinks(list, agents, agentTitle, roleTitle) {
   const old = new Map([...list.children].map((item) => [item.dataset.id, item]));
   const keep = new Set();
   let position = list.firstElementChild;
@@ -155,12 +155,17 @@ export function renderAgentLinks(list, agents, agentTitle) {
       item.dot = node('span', 'state-dot');
       item.dot.setAttribute('aria-hidden', 'true');
       item.name = node('span', 'trace-agent-title');
+      item.roleName = node('span', 'trace-agent-role');
+      const label = node('span', 'trace-agent-label');
+      label.append(item.name, item.roleName);
       item.status = node('span', 'trace-agent-status');
       item.reason = node('span', 'trace-agent-reason');
-      item.link.append(item.dot, item.name, item.status, icon('chevron'), item.reason);
+      item.link.append(item.dot, label, item.status, icon('chevron'), item.reason);
       item.append(item.link);
     }
     const name = agentTitle(agent);
+    // An untitled agent is already named after its role.
+    const role = agent.title ? roleTitle(agent.role) : '';
     const stall = stallStatus(agent);
     const state = stall
       ? stall.status
@@ -175,11 +180,13 @@ export function renderAgentLinks(list, agents, agentTitle) {
     const dot = needsAttention(agent) ? 'stalled' : agent.inbox === 'busy' ? 'busy' : 'pending';
     item.dot.className = `state-dot ${dot}`;
     setText(item.name, name);
+    setText(item.roleName, role);
+    item.roleName.hidden = !role;
     setText(item.status, status);
     setText(item.reason, reason);
     item.reason.hidden = !reason;
     item.link.title = `Open ${name}`;
-    item.link.setAttribute('aria-label', [name, status, reason].filter(Boolean).join(' · '));
+    item.link.setAttribute('aria-label', [name, role, status, reason].filter(Boolean).join(' · '));
     keep.add(item);
     if (item !== position) list.insertBefore(item, position);
     position = item.nextElementSibling;
@@ -200,7 +207,7 @@ function updateAgents(element) {
     element.agents.append(element.agentList);
   }
   if (element.body.firstChild !== element.agents) element.body.prepend(element.agents);
-  renderAgentLinks(element.agentList, agents, element.agentTitle);
+  renderAgentLinks(element.agentList, agents, element.agentTitle, element.roleTitle);
 }
 
 function updateDetails(element) {
@@ -323,8 +330,9 @@ function createRow(expanded) {
   return element;
 }
 
-function updateRow(element, row, agentTitle) {
+function updateRow(element, row, agentTitle, roleTitle) {
   element.agentTitle = agentTitle;
+  element.roleTitle = roleTitle;
   element.row = row;
   element.dataset.key = row.key;
   element.dataset.kind = row.kind;
@@ -367,7 +375,7 @@ function updateRow(element, row, agentTitle) {
   updateDetails(element);
 }
 
-export function renderTrace(container, rows, expanded, agentTitle) {
+export function renderTrace(container, rows, expanded, agentTitle, roleTitle) {
   if (container.dataset.view !== 'trace') {
     container.replaceChildren();
     container.dataset.view = 'trace';
@@ -386,7 +394,7 @@ export function renderTrace(container, rows, expanded, agentTitle) {
       expanded.delete(element.dataset.key);
       if (element.open) expanded.add(row.key);
     }
-    updateRow(element, row, agentTitle);
+    updateRow(element, row, agentTitle, roleTitle);
     keep.add(element);
     if (element !== position) container.insertBefore(element, position);
     position = element.nextElementSibling;
