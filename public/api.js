@@ -14,9 +14,18 @@ export function newId() {
   return BigInt(`0x${crypto.randomUUID().replaceAll('-', '')}`).toString();
 }
 
-export async function request(path, { method = 'GET', body, key, version, create, signal } = {}) {
+/**
+ * Sends a request to Fleet. A Blob or byte array body is sent as it is, and any other as JSON.
+ * With `bytes`, the response is read as bytes, with its `ETag`.
+ */
+export async function request(
+  path,
+  { method = 'GET', body, key, version, create, signal, bytes = false } = {},
+) {
   const headers = { accept: 'application/json' };
-  if (body !== undefined) headers['content-type'] = 'application/json';
+  const raw = body instanceof Blob || ArrayBuffer.isView(body);
+  if (body !== undefined)
+    headers['content-type'] = raw ? 'application/octet-stream' : 'application/json';
   if (key) headers['idempotency-key'] = key;
   if (version) headers['if-match'] = `"${version}"`;
   if (create) headers['if-none-match'] = '*';
@@ -24,7 +33,7 @@ export async function request(path, { method = 'GET', body, key, version, create
     method,
     headers,
     signal,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined || raw ? body : JSON.stringify(body),
   });
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
@@ -35,6 +44,11 @@ export async function request(path, { method = 'GET', body, key, version, create
       problem?.error?.code,
     );
   }
+  if (bytes)
+    return {
+      data: new Uint8Array(await response.arrayBuffer()),
+      etag: response.headers.get('etag'),
+    };
   const text = await response.text();
   return {
     data: text ? JSON.parse(text) : null,

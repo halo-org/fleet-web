@@ -20,6 +20,7 @@
     <script type="module" src="/session.js"></script>
     <script type="module" src="/pwa.js"></script>
     <link rel="stylesheet" href="/connections.css" />
+    <link rel="stylesheet" href="/skills.css" />
   </head>
   <body class="app">
     <a class="skip-link" href="#composer">Skip to message</a>
@@ -114,6 +115,9 @@
           <a id="header-providers" href="#providers" class="header-back" hidden
             ><span data-icon="chevron"></span>Providers</a
           >
+          <a id="header-skills" class="header-back" hidden
+            ><span data-icon="chevron"></span><span id="header-skills-name"></span
+          ></a>
           <a id="header-parent" class="header-back" hidden
             ><span data-icon="chevron"></span><span id="header-parent-name"></span
           ></a>
@@ -131,6 +135,12 @@
           >
           <a id="upgrade-plugin" class="text-button" hidden
             ><span data-icon="refresh"></span><span>Upgrade</span></a
+          >
+          <a id="new-skill" class="text-button" href="#new-skill" hidden
+            ><span data-icon="plus"></span><span>New skill</span></a
+          >
+          <a id="edit-skill" class="text-button" hidden
+            ><span data-icon="edit"></span><span>Edit</span></a
           >
           <button id="trace" class="text-button" aria-pressed="false" title="Trace" hidden>
             <span data-icon="activity"></span><span class="trace-label">Trace</span>
@@ -241,6 +251,7 @@
           aria-label="Providers"
           hidden
         ></section>
+        <section id="skills-view" class="roles-view" aria-label="Skills" hidden></section>
       </div>
       <div class="composer-dock">
         <button
@@ -400,6 +411,9 @@
           app.
         </p>
         <a href="#roles" class="settings-row">Roles<span data-icon="chevron"></span></a>
+        <a id="settings-skills" href="#skills" class="settings-row" hidden
+          >Skills<span data-icon="chevron"></span
+        ></a>
         <a href="#providers" class="settings-row"
           >Providers<span data-icon="chevron"></span
         ></a>

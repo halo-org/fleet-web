@@ -19,6 +19,8 @@ import { AgentList, Conversation, compare, minimum } from './state.js';
 import { RolePicker } from './roles.js';
 import { closeProviders, openProviders } from './connections.js';
 import { providerRoute } from './providers.js';
+import { closeSkills, openSkills } from './skill-view.js';
+import { listSkills, skillRoute } from './skills.js';
 import { RoleEdit, roleLoadError } from './role-editor.js';
 import { providerTools } from './role-tools.js';
 import {
@@ -83,6 +85,7 @@ const bookmarks = new Map();
 const agentsKnown = new Map();
 let roleView = null;
 let providerPage = null;
+let skillPage = null;
 let trace = false;
 let sending = false;
 const interrupting = new Set();
@@ -306,7 +309,9 @@ function renderStatus() {
       container.querySelector('button') ||
       (container.closest('#sidebar') && $('close-sidebar')) ||
       ($('header-title').hidden
-        ? [$('header-roles'), $('header-providers')].find((link) => !link.hidden)
+        ? [$('header-roles'), $('header-providers'), $('header-skills')].find(
+            (link) => !link.hidden,
+          )
         : $('header-title'))
     ).focus({ preventScroll: true });
 }
@@ -518,11 +523,14 @@ function renderHeader() {
   $('main').classList.toggle('inspecting', !!parent);
   $('header-title').textContent = focused
     ? title(summary || focused.log.metadata || { id: focused.id, role: 'Agent' })
-    : roleView?.title || providerPage?.title || 'New agent';
+    : roleView?.title || providerPage?.title || skillPage?.title || 'New agent';
   document.title =
-    focused || roleView || providerPage ? `${$('header-title').textContent} · Fleet` : 'Fleet';
+    focused || roleView || providerPage || skillPage
+      ? `${$('header-title').textContent} · Fleet`
+      : 'Fleet';
   $('header-title').title = $('header-title').textContent;
-  $('header-title').hidden = (!!roleView && roleView.page !== 'list') || !!providerPage?.back;
+  $('header-title').hidden =
+    (!!roleView && roleView.page !== 'list') || !!providerPage?.back || !!skillPage?.back;
   $('header-roles').hidden = !roleView || roleView.page === 'list';
   $('header-providers').hidden = !providerPage?.back;
   $('edit-provider').hidden = !providerPage?.edit;
@@ -533,6 +541,14 @@ function renderHeader() {
   $('edit-role').hidden = roleView?.page !== 'role' || !!roleView.missing;
   if (roleView?.page === 'role')
     $('edit-role').href = `#roles/${encodeURIComponent(roleView.name)}/edit`;
+  $('header-skills').hidden = !skillPage?.back;
+  if (skillPage?.back) {
+    $('header-skills').href = skillPage.back.href;
+    $('header-skills-name').textContent = skillPage.back.label;
+  }
+  $('new-skill').hidden = !skillPage?.add;
+  $('edit-skill').hidden = !skillPage?.edit;
+  if (skillPage?.edit) $('edit-skill').href = skillPage.edit;
   if (agentDeletion && summary && focused.id === agentDeletion.deletion.id)
     agentDeletion.confirmation.describe(deletionText(isWorking(focused, summary)));
   $('trace').hidden = !known;
@@ -1372,6 +1388,7 @@ function showView(view) {
   $('conversation').hidden = view !== 'conversation';
   $('roles-view').hidden = view !== 'roles';
   $('providers-view').hidden = view !== 'providers';
+  $('skills-view').hidden = view !== 'skills';
   if (!composer) return;
   // The composer is the same control in every view, so it moves to its new place.
   glide($('composer-form'), composer);
@@ -1588,6 +1605,8 @@ function route() {
   confirmation?.dialog.close();
   closeProviders();
   providerPage = null;
+  closeSkills();
+  skillPage = null;
   const match = /^#agent\/(\d{1,39})(?:\?(.*))?$/.exec(location.hash);
   if (match) {
     void openAgent(match[1], new URLSearchParams(match[2]).get('call'));
@@ -1604,11 +1623,18 @@ function route() {
   $('jump-latest').hidden = true;
   const roles = /^#roles(?:\/([^/]+)(\/edit)?)?$/.exec(location.hash);
   const providers = providerRoute(location.hash);
+  const skills = skillRoute(location.hash);
   if (providers) {
     showView('providers');
     showError('');
     scrollArea.scrollTop = 0;
     providerPage = openProviders($('providers-view'), providers, renderHeader);
+    renderHeader();
+  } else if (skills) {
+    showView('skills');
+    showError('');
+    scrollArea.scrollTop = 0;
+    skillPage = openSkills($('skills-view'), skills, renderHeader);
     renderHeader();
   } else if (location.hash === '#new-role') {
     void openRoles('edit');
@@ -2263,7 +2289,18 @@ $('snooze-custom').onclick = () => {
 };
 for (const button of document.querySelectorAll('[data-close]'))
   button.onclick = () => $(button.dataset.close).close();
-$('settings').onclick = () => $('settings-dialog').showModal();
+$('settings').onclick = () => {
+  if ($('settings-skills').hidden) findSkills();
+  $('settings-dialog').showModal();
+};
+/** Skills are listed under Settings when Fleet stores them. */
+function findSkills() {
+  listSkills().then(
+    (skills) => ($('settings-skills').hidden = !skills),
+    () => {},
+  );
+}
+findSkills();
 // A link to the page already open changes no address, so the dialog is closed here.
 for (const link of $('settings-dialog').querySelectorAll('a'))
   link.onclick = () => $('settings-dialog').close();

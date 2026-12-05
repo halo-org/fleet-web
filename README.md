@@ -33,6 +33,14 @@ A plugin's page shows whether it is bundled or installed, why it failed to load,
 
 Each page has its own address, so the back button leaves forms and returns to the page they came from. A form is discarded when you leave it. Sign-ins in progress continue on other pages, and lists refresh without clearing text being typed.
 
+## Skills
+
+**Skills**, under **Settings**, lists the skills stored in Fleet with their descriptions. It shows only when Fleet has `GET /skills`, from Fleet #76. A skill's page shows its description, the instructions in its `SKILL.md` as Markdown without the frontmatter, and its other files with their sizes. A file opens on a page of its own: UTF-8 as text, PNG, JPEG, GIF and WebP images as images, and other files by their size alone.
+
+**Edit** opens a skill's `SKILL.md`, or the text file on screen, as plain text. Fleet checks each file as it is saved, and its message says why it refused one. If the skill changed since it was loaded, the text is kept and saving again replaces the file. **New skill** asks for a name, then opens a `SKILL.md` with frontmatter to fill in. **Upload files** adds or replaces files at the paths given, which start as their names. **New file** adds an empty file at a path that is not in use and opens it. Files other than `SKILL.md` have **Delete file**, and skills have **Delete skill**, each after confirmation. A form is discarded when you leave it. Fleet does not return the version a write gives a skill, so files are written one at a time, each at the version read before it. A write whose result is uncertain is repeated as it was.
+
+**Import from zip** creates a skill from a zip archive with its files at the top level or in a single folder, leaving out macOS's `__MACOSX` folder. The archive is read in the browser. Its entries may be stored or deflated and are checked against their CRC-32. Encrypted and ZIP64 archives, names that are not UTF-8 and skills beyond Fleet's limits are refused before anything is written. The skill's name comes from the `name` line of the `SKILL.md` frontmatter. `SKILL.md` is written first, so an existing skill of that name is left as it is. If a file fails, the files before it stay in the new skill and the error names them.
+
 ## Sign-in
 
 A provider's page shows its connections. Fleet runs the OAuth exchange and stores the tokens; the browser only carries the provider's redirect back to Fleet.
@@ -66,7 +74,7 @@ When a service asks for more access than its sign-in granted, the connection say
 - **Delete agent…** at the end of the status menu permanently deletes the agent with its subagents and their history, after confirmation. It is offered for any agent in the sidebar, including working ones, whose running work stops. Subagents have no status menu and go with their root. The agent stays listed until Fleet confirms the deletion. If the response is lost, Retry sends the same request, which Fleet accepts again. An agent deleted here or in another browser leaves the sidebar and the open view, which returns to the new-agent page. Its draft, images, unconfirmed send, saved reading position and notification are removed from this browser.
 - Server-backed titles, changed with **Rename…** in the status menu. A settled agent opened by its address before Settled is loaded has a **More** menu with Rename alone.
 - Local drafts, keyboard shortcuts, and mobile navigation.
-- Optional push notifications when an agent finishes, turned on per browser under **Settings**, the gear at the foot of the sidebar. It also leads to **Roles** and **Providers**, and has the keyboard shortcuts and **Sign out**.
+- Optional push notifications when an agent finishes, turned on per browser under **Settings**, the gear at the foot of the sidebar. It also leads to **Roles**, **Skills** and **Providers**, and has the keyboard shortcuts and **Sign out**.
 - After a tap, a click or a swipe opens the drawer or a menu, the control that receives focus draws no ring until a key is pressed there. Forced colors still show it.
 - Quick, short motion. Rows and buttons respond when pressed. Menus and dialogs open and close in about a tenth of a second, and sheets and the drawer in about a quarter. A sheet follows a downward drag from its top or from content scrolled to its top, and closes when released past a third of its height or flicked. A tap outside a dialog closes it, unless an action is pending. Reduced motion turns it off, apart from a sheet following the finger that drags it.
 
@@ -148,6 +156,9 @@ The server versions the shell from its file contents, including the Markdown lib
 - `public/value-view.js`: JSON values as text, lists and named rows.
 - `public/role-tools.js`: fetching a provider's tools and finding a role's tool or toolkit among them.
 - `public/role-editor.js`: role editing state and conversion between the form and role definitions.
+- `public/skills.js`: skill requests, page addresses, frontmatter, file contents and archives.
+- `public/skill-view.js`: the Skills pages, their forms and zip import.
+- `public/zip.js`: reading the files of a zip archive.
 - `public/connections.js`: the Providers pages, provider connections, API keys, and OAuth sign-in.
 - `public/provider-view.js`: the provider list grouped by plugin, provider pages and plugin pages.
 - `public/provider-forms.js`: the provider and plugin forms and their access review.
@@ -196,7 +207,7 @@ npm test
 
 `nix flake check` runs both and builds the package and container image.
 
-Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, stall reasons, deadlines and resumes, which agents the sidebar marks stalled, agent deletion and its retries, sign-in choices and OAuth attempts, provider grouping, status and page addresses, provider access wording, grants and management requests, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
+Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, stall reasons, deadlines and resumes, which agents the sidebar marks stalled, agent deletion and its retries, sign-in choices and OAuth attempts, provider grouping, status and page addresses, provider access wording, grants and management requests, skill addresses, frontmatter, archives and writes, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
 
 ## Package
 

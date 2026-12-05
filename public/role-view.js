@@ -321,7 +321,7 @@ export function renderRoleDelete(container, edit, title, onConfirm) {
   return { dialog: confirmation.dialog, update };
 }
 
-function textButton(label, onclick) {
+export function textButton(label, onclick) {
   const button = node('button', 'text-button', label);
   button.type = 'button';
   button.onclick = onclick;
@@ -343,7 +343,7 @@ function textarea(name, rows, className = '') {
   return control;
 }
 
-function editorField(label, control, description) {
+export function editorField(label, control, description) {
   const element = node('div', 'parameter-field');
   const heading = node('div', 'parameter-heading');
   const text = node('label', '', label);
