@@ -1,0 +1,111 @@
+/* A long skill name in the header is cut short rather than running under its actions. */
+#header-skills {
+  min-width: 0;
+}
+#header-skills svg {
+  flex-shrink: 0;
+}
+#header-skills-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-alert {
+  margin: 0 0 16px;
+  color: var(--danger);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.role-list + .skill-alert,
+.roles-view > .role-notice + .skill-alert {
+  margin: 12px 0 0;
+}
+/* Actions under a list line up with its text, like Add provider. */
+.skill-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 0 0 -10px;
+}
+.skill-actions .role-notice,
+.skill-form .role-notice {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: left;
+}
+.skill-actions .role-notice {
+  padding-left: 10px;
+}
+.skill-actions [aria-disabled='true'],
+.skill-form [aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+.skill-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.skill-form .error-text {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.skill-files .role-entry-title {
+  font-size: 12.5px;
+}
+.skill-size {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* A file reads as written, wrapped to the page rather than scrolled sideways. */
+.skill-text {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  tab-size: 4;
+}
+pre.skill-text {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 1px 2px #0000000a;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.field-sections > .parameter-field > textarea.skill-text {
+  font-size: 12.5px;
+}
+.skill-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--card-edge);
+}
+.skill-delete {
+  margin: 24px 0 0 -10px;
+  color: var(--danger);
+}
+@media (max-width: 600px) {
+  /* Text stays at 16px so a phone does not zoom in on a focused field. */
+  .field-sections > .parameter-field > textarea.skill-text {
+    font-size: 16px;
+  }
+  .skill-actions .text-button {
+    min-height: 44px;
+  }
+  .skill-files .role-entry-title {
+    font-size: 13.5px;
+  }
+}

@@ -450,18 +450,22 @@
   }
 }
 .main[data-view='roles'] .composer-dock,
-.main[data-view='providers'] .composer-dock {
+.main[data-view='providers'] .composer-dock,
+.main[data-view='skills'] .composer-dock {
   padding-top: 0;
   padding-bottom: var(--safe-bottom);
 }
 .main[data-view='roles'] .composer-dock::before,
-.main[data-view='providers'] .composer-dock::before {
+.main[data-view='providers'] .composer-dock::before,
+.main[data-view='skills'] .composer-dock::before {
   content: none;
 }
 .main[data-view='roles'] .composer-form,
 .main[data-view='roles'] .queued-messages,
 .main[data-view='providers'] .composer-form,
-.main[data-view='providers'] .queued-messages {
+.main[data-view='providers'] .queued-messages,
+.main[data-view='skills'] .composer-form,
+.main[data-view='skills'] .queued-messages {
   display: none;
 }
 .roles-view {
