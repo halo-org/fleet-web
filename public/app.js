@@ -19,7 +19,7 @@ import { AgentList, Conversation, compare, minimum } from './state.js';
 import { RolePicker } from './roles.js';
 import { closeProviders, openProviders } from './connections.js';
 import { providerRoute } from './providers.js';
-import { RoleEdit } from './role-editor.js';
+import { RoleEdit, roleLoadError } from './role-editor.js';
 import { providerTools } from './role-tools.js';
 import {
   renderRole,
@@ -524,8 +524,8 @@ function renderHeader() {
   if (providerPage?.edit) $('edit-provider').href = providerPage.edit;
   $('upgrade-plugin').hidden = !providerPage?.upgrade;
   if (providerPage?.upgrade) $('upgrade-plugin').href = providerPage.upgrade;
-  $('new-role').hidden = roleView?.page !== 'list';
-  $('edit-role').hidden = roleView?.page !== 'role';
+  $('new-role').hidden = roleView?.page !== 'list' && !roleView?.missing;
+  $('edit-role').hidden = roleView?.page !== 'role' || !!roleView.missing;
   if (roleView?.page === 'role')
     $('edit-role').href = `#roles/${encodeURIComponent(roleView.name)}/edit`;
   if (agentDeletion && summary && focused.id === agentDeletion.deletion.id)
@@ -1398,14 +1398,9 @@ async function openRoles(page, name, from) {
     }
   } catch (error) {
     if (view.controller.signal.aborted) return;
-    const message = !name
-      ? 'Could not load roles.'
-      : error.status === 404
-        ? 'This role could not be found.'
-        : 'This role could not be loaded.';
-    renderRoleError(container, message, error.status === 404 ? '' : error.message, () =>
-      openRoles(page, name, from),
-    );
+    const { message, detail, missing } = roleLoadError(name, error);
+    view.missing = missing;
+    renderRoleError(container, message, detail, !missing && (() => openRoles(page, name, from)));
   }
   renderHeader();
 }

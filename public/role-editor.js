@@ -216,6 +216,17 @@ export function roleDefinition(fields) {
   };
 }
 
+/**
+ * What a role page says when its role, or the list, did not load. A role that does not exist
+ * cannot be loaded or edited, so it is missing rather than retried.
+ */
+export function roleLoadError(name, error) {
+  if (!name) return { message: 'Could not load roles.', detail: error.message, missing: false };
+  if (error.status === 404)
+    return { message: `The role ${name} could not be found.`, detail: '', missing: true };
+  return { message: 'This role could not be loaded.', detail: error.message, missing: false };
+}
+
 export class RoleEdit {
   operation = null;
   deletion = null;
