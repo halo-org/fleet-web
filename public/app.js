@@ -78,6 +78,9 @@ let settledLoaded = false;
 let settledLoading = false;
 let focused = null;
 const bookmarks = new Map();
+// Agents known outside the agent list. It holds a subagent only once its parent's children are
+// listed, and starts again without them after a reconnect.
+const agentsKnown = new Map();
 let roleView = null;
 let providerPage = null;
 let trace = false;
@@ -500,7 +503,9 @@ function renderHeader() {
   $('header-parent').hidden = !parent;
   $('header-parent').parentElement.classList.toggle('inspecting', !!parent);
   if (parent) {
-    const name = title(list.agents.get(parent.agent) || { id: parent.agent, role: 'Parent agent' });
+    const name = title(
+      parentAgent(focused, parent.agent) || { id: parent.agent, role: 'Parent agent' },
+    );
     $('header-parent').href = `#agent/${parent.agent}?call=${encodeURIComponent(parent.call)}`;
     $('header-parent-name').textContent = name;
     $('header-parent').title = `Back to the creating call in ${name}`;
@@ -943,6 +948,31 @@ async function connectList(resume = true) {
   }
 }
 
+/**
+ * The open subagent's parent as last known. The list keeps its summary current. Without one,
+ * the parent is read once for each view and list, since its title may have changed unseen.
+ */
+function parentAgent(view, id) {
+  const summary = list.agents.get(id);
+  if (!summary && view.parentList !== list) {
+    view.parentList = list;
+    void readParent(view, id);
+  }
+  const agent = newestMetadata(summary, agentsKnown.get(id));
+  if (agent) agentsKnown.set(id, agent);
+  return agent;
+}
+
+async function readParent(view, id) {
+  try {
+    const { data } = await read(`/agents/${id}`, view.controller);
+    agentsKnown.set(id, newestMetadata(agentsKnown.get(id), data));
+    if (focused === view) renderHeader();
+  } catch {
+    // Without it, the link names the parent by its ID.
+  }
+}
+
 /** Merges every page of an agent's children. False when the collection was replaced. */
 async function readChildren(parent, collection, signal) {
   let next;
@@ -1133,6 +1163,7 @@ async function loadSettled() {
 async function openAgent(id, call) {
   rememberView();
   saveDraft();
+  if (focused?.log.metadata) agentsKnown.set(focused.id, focused.log.metadata);
   focused?.controller.abort();
   let saved = bookmarks.get(id);
   if (call != null && (!saved?.trace || !saved.expanded.has(`tool:${call}`))) {
@@ -2019,6 +2050,7 @@ function agentsRemoved(ids, elsewhere = false) {
 
 /** Other windows share local storage, so only this agent's entries change there. */
 function forgetAgent(id) {
+  agentsKnown.delete(id);
   delete drafts[id];
   const saved = readLocal('drafts', {});
   if (Object.hasOwn(saved, id)) {
