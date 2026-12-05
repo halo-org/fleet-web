@@ -5,6 +5,7 @@ import {
   fieldSettings,
   roleDefinition,
   roleFields,
+  roleLoadError,
   settingsSchema,
 } from '../public/role-editor.js';
 import { fieldKind } from '../public/schema.js';
@@ -225,4 +226,19 @@ test('settings the fields only reordered are not a change', () => {
   assert.equal(edit.changed, true);
   edit.fields.settings = '{';
   assert.equal(edit.changed, true);
+});
+
+test('a missing role is not retried, while a failed load is', () => {
+  const failure = (status, message = '') => Object.assign(new Error(message), { status });
+  assert.deepEqual(roleLoadError('reviewer', failure(404, 'Not found')), {
+    message: 'The role reviewer could not be found.',
+    detail: '',
+    missing: true,
+  });
+  const failed = roleLoadError('reviewer', failure(502, 'Bad gateway'));
+  assert.equal(failed.missing, false);
+  assert.equal(failed.detail, 'Bad gateway');
+  assert.equal(roleLoadError('reviewer', new TypeError('Failed to fetch')).missing, false);
+  // Only a role by name can be missing. The list failing to load is always retried.
+  assert.equal(roleLoadError(undefined, failure(404)).missing, false);
 });

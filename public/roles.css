@@ -815,6 +815,7 @@ summary.role-line:active {
 .role-error p {
   margin: 0 0 12px;
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 .role-error pre {
   color: var(--danger);
