@@ -904,21 +904,31 @@ h1 {
   height: 32px;
   border-radius: 50%;
 }
-#composer-role {
+.role-link {
   padding: 6px 8px;
   border-radius: var(--radius-sm);
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: color var(--quick);
 }
-#composer-role:active {
+.role-link:active {
   color: var(--text);
 }
 @media (hover: hover) {
-  #composer-role:hover {
+  .role-link:hover {
     color: var(--text);
   }
+}
+/* A subagent takes no messages, so its role stands alone where the composer would be. */
+#subagent-role {
+  display: block;
+  width: fit-content;
+  max-width: calc(100% + 8px);
+  margin-left: -8px;
+  font-size: 12px;
+  line-height: 24px;
 }
 .composer-actions {
   position: relative;
@@ -1412,17 +1422,34 @@ summary.trace-line:active,
     background: var(--hover);
   }
 }
-.trace-agent-title {
+/* The role follows the title. Either keeps its full width while the other has room to give. */
+.trace-agent-label {
   flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  align-items: baseline;
+  min-width: 0;
+  padding-right: 4px;
+}
+.trace-agent-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.trace-agent-status {
-  flex-shrink: 0;
+.trace-agent-role {
+  margin-left: 8px;
   color: var(--muted);
   font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-agent-status {
+  max-width: 50%;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
 }
 .trace-agent-reason {
   flex-basis: 100%;
@@ -2534,6 +2561,11 @@ label.settings-row {
   }
   .composer-context {
     font-size: 13px;
+  }
+  #subagent-role {
+    margin-left: -2px;
+    font-size: 13px;
+    line-height: 28px;
   }
   .agent-title {
     font-size: 15px;
