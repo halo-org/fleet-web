@@ -36,7 +36,7 @@ function setText(element, text) {
 }
 
 function rawEvents(row) {
-  return [row.event, row.result].filter(Boolean);
+  return [row.event, row.detach, row.result].filter(Boolean);
 }
 
 function metadata(row) {
@@ -53,9 +53,36 @@ function metadata(row) {
   return parts.join(' · ');
 }
 
+/** A tool's output as text and images, then any structured output. */
+function outputSections(output, { key, label, name, structuredLabel, structuredName }) {
+  const values = [];
+  const images = output.content.filter((block) => block.type === 'image');
+  const content = contentText(output.content.filter((block) => block.type !== 'image'));
+  if (content || images.length || output.structured_content == null)
+    values.push({
+      key,
+      label,
+      name,
+      text: content || (images.length ? '' : 'No output'),
+      copy: !!content,
+      images,
+    });
+  if (output.structured_content != null)
+    values.push({
+      key: `${key}-structured`,
+      label: structuredLabel,
+      name: structuredName,
+      text: JSON.stringify(output.structured_content, null, 2),
+      value: output.structured_content,
+      copy: true,
+    });
+  return values;
+}
+
 function sections(row) {
   if (row.kind === 'tool') {
     const input = row.call.input;
+    const detached = row.detach?.payload.output;
     const result = row.result?.payload.output;
     const values = [
       {
@@ -72,25 +99,30 @@ function sections(row) {
         note: !input,
       },
     ];
+    if (detached) {
+      const label = detached.is_error
+        ? 'Continued in background with error'
+        : 'Continued in background';
+      values.push(
+        ...outputSections(detached, {
+          key: 'detached',
+          label,
+          name: 'background output',
+          structuredLabel: `${label} · Structured output`,
+          structuredName: 'structured background output',
+        }),
+      );
+    }
     if (result) {
-      const images = result.content.filter((block) => block.type === 'image');
-      const content = contentText(result.content.filter((block) => block.type !== 'image'));
-      if (content || images.length || result.structured_content == null)
-        values.push({
+      values.push(
+        ...outputSections(result, {
           key: 'result',
           label: result.is_error ? 'Error' : 'Result',
-          text: content || (images.length ? '' : 'No output'),
-          copy: !!content,
-          images,
-        });
-      if (result.structured_content != null)
-        values.push({
-          key: 'structured',
-          label: 'Structured output',
-          text: JSON.stringify(result.structured_content, null, 2),
-          value: result.structured_content,
-          copy: true,
-        });
+          name: 'result',
+          structuredLabel: 'Structured output',
+          structuredName: 'structured output',
+        }),
+      );
     } else if (row.status !== 'generating') {
       values.push({
         key: 'result',
@@ -236,17 +268,15 @@ function updateDetails(element) {
     element.append(element.body);
   }
   const keep = new Set();
-  for (const value of sections(element.row)) {
+  const values = sections(element.row);
+  for (const [index, value] of values.entries()) {
     keep.add(value.key);
     let section = element.sections.get(value.key);
     if (!section) {
       section = node('section', 'trace-section');
       const heading = node('div', 'trace-section-heading');
       section.label = node('span');
-      section.copy = copyButton(
-        () => section.text,
-        `Copy ${value.key === 'structured' ? 'structured output' : value.key}`,
-      );
+      section.copy = copyButton(() => section.text, `Copy ${value.name || value.key}`);
       heading.append(section.label, section.copy);
       section.pre = node('pre');
       section.pre.tabIndex = 0;
@@ -262,7 +292,12 @@ function updateDetails(element) {
       section.images = node('div');
       section.append(heading, section.pre, section.view, section.more, section.images);
       element.sections.set(value.key, section);
-      element.body.insertBefore(section, element.footer);
+      // A detach can arrive after the result's placeholder is shown, and goes before it.
+      const next = values
+        .slice(index + 1)
+        .map((later) => element.sections.get(later.key))
+        .find(Boolean);
+      element.body.insertBefore(section, next || element.footer);
     }
     section.text = value.text;
     setText(section.label, value.label);
@@ -338,7 +373,7 @@ function updateRow(element, row, agentTitle, roleTitle) {
   element.dataset.kind = row.kind;
   element.dataset.status = row.status || (row.streaming ? 'streaming' : '');
   element.dataset.reason = row.reason || '';
-  element.dataset.cursor = row.event?.cursor || row.result?.cursor || '';
+  element.dataset.cursor = row.event?.cursor || row.detach?.cursor || row.result?.cursor || '';
   const [label, kindSymbol] = kinds[row.kind];
   const [status, statusSymbol] = statuses[element.dataset.status] || ['', kindSymbol];
   const symbol = row.reason === 'interrupted' ? 'stop' : statusSymbol || kindSymbol;

@@ -110,10 +110,13 @@ export function traceRows(events, tools = [], preview = null, children = [], act
     agentsByCall.get(id).push(agent);
   }
   const calls = new Set();
+  const detaches = new Map();
   const results = new Map();
   for (const event of ordered) {
     if (event.payload.type === 'model_response') {
       for (const block of event.payload.output) if (block.type === 'tool_call') calls.add(block.id);
+    } else if (event.payload.type === 'tool_call_detached') {
+      if (!detaches.has(event.payload.call_id)) detaches.set(event.payload.call_id, event);
     } else if (event.payload.type === 'tool_result') {
       results.set(event.payload.call_id, event);
     }
@@ -144,6 +147,7 @@ export function traceRows(events, tools = [], preview = null, children = [], act
       children: agentsByCall.get(id) || [],
       call,
       event,
+      detach: detaches.get(id),
       result,
     };
   }
@@ -206,6 +210,7 @@ export function traceRows(events, tools = [], preview = null, children = [], act
   }
 
   const rows = [];
+  const orphans = new Set();
   let previousCursor = null;
   for (const event of ordered) {
     const payload = event.payload;
@@ -215,11 +220,14 @@ export function traceRows(events, tools = [], preview = null, children = [], act
         if (payload.output.length) rows.push(...outputRows(payload.output, event, previousCursor));
         else rows.push({ ...base, kind: 'text', text: '', summary: 'No visible output' });
         break;
+      case 'tool_call_detached':
       case 'tool_result':
         // A history page can start between a call and its result. Keep the result visible;
         // the same key will move to the original call's position when it is loaded.
-        if (!calls.has(payload.call_id))
+        if (!calls.has(payload.call_id) && !orphans.has(payload.call_id)) {
+          orphans.add(payload.call_id);
           rows.push(toolRow({ ...pending.get(payload.call_id), id: payload.call_id }));
+        }
         break;
       case 'input': {
         const text = contentText(payload.content);
@@ -254,7 +262,7 @@ export function traceRows(events, tools = [], preview = null, children = [], act
   // Pending calls may predate the loaded history. Do not invent arguments or a start time.
   // Async ones are listed with the other running async calls instead.
   for (const tool of pending.values()) {
-    if (!calls.has(tool.id) && !results.has(tool.id) && !tool.is_async) rows.push(toolRow(tool));
+    if (!calls.has(tool.id) && !orphans.has(tool.id) && !tool.is_async) rows.push(toolRow(tool));
   }
   const obsolete =
     preview &&
