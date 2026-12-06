@@ -841,7 +841,9 @@ function scheduleRender(updateEvents = true) {
           (row) =>
             row.streaming ||
             ['generating', 'streaming'].includes(row.status) ||
-            (['pending', 'stopping'].includes(row.status) && !row.call.is_async),
+            (['pending', 'stopping'].includes(row.status) &&
+              !row.call.is_async &&
+              !log.tools.get(row.call.id)?.is_async),
         )
       : !!$('preview').childElementCount;
     $('working-indicator').hidden =

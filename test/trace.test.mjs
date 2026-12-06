@@ -203,6 +203,53 @@ test('async calls remain pending across turn boundaries and resolve in place', (
   assert.equal(resolved.length, rows.length);
 });
 
+test('detached calls run in the background with their interim output until their result', () => {
+  const detach = event('2', {
+    type: 'tool_call_detached',
+    call_id: 'a',
+    output: { is_error: false, content: [text('Running in the background as task 7.')] },
+  });
+  const events = [response('1', [call('a')]), detach, response('3', [text('Waiting')]), end('4')];
+  const running = traceRows(events, [pending('a', true)], null, [], { interrupt_pending: true });
+
+  assert.deepEqual(
+    running.map((row) => row.kind),
+    ['tool', 'text', 'turn_end'],
+  );
+  assert.equal(running[0].status, 'pending');
+  assert.equal(running[0].detach, detach);
+  assert.equal(running[0].result, undefined);
+  assert.equal(backgroundCalls(events, [pending('a', true)])[0].id, 'a');
+
+  const done = result('5', 'a');
+  const finished = traceRows([...events, done]);
+  assert.equal(finished[0].key, running[0].key);
+  assert.equal(finished[0].status, 'complete');
+  assert.equal(finished[0].detach, detach);
+  assert.equal(finished[0].result, done);
+  assert.equal(finished.length, running.length);
+  assert.deepEqual(backgroundCalls([...events, done], [pending('a', true)]), []);
+});
+
+test('a detach and result outside the loaded call share one row', () => {
+  const detach = event('2', {
+    type: 'tool_call_detached',
+    call_id: 'a',
+    output: { is_error: false, content: [] },
+  });
+  const running = traceRows([detach], [pending('a', true)]);
+  const finished = traceRows([detach, result('3', 'a')]);
+
+  assert.deepEqual(
+    running.map((row) => [row.key, row.status]),
+    [['tool:a', 'pending']],
+  );
+  assert.deepEqual(
+    finished.map((row) => [row.key, row.status]),
+    [['tool:a', 'complete']],
+  );
+});
+
 test('background calls list running async calls oldest first, including unloaded ones', () => {
   const events = [
     response('5', [call('b', { title: 'Review auth' }, true), call('c', {}, true)]),

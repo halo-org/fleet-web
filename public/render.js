@@ -308,6 +308,9 @@ function renderEvent(event) {
       element.append(node('div', 'message-label', 'Tool images'), ...images);
       return element;
     }
+    case 'tool_call_detached':
+      // The interim output is for the model. Trace shows it with its call.
+      return null;
     case 'compaction':
       return node('div', 'turn-marker', 'Context compacted');
     case 'turn_end':
