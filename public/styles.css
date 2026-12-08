@@ -1789,6 +1789,86 @@ summary.trace-line:active,
 .background .trace-agent-list {
   margin: 0 0 4px 38px;
 }
+/*
+ * A Subagents page lists an agent's subagents as Trace does, under a switch between those still
+ * live and those that ended. The switch stays in reach above thousands of rows.
+ */
+.subagents-view {
+  max-width: calc(var(--column) + 60px);
+  margin: 0 auto;
+  padding: 0 30px 32px;
+}
+.subagents-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 4px;
+  padding: 10px 0 8px;
+  background: var(--bg);
+}
+/* A connection notice over the page leaves the switch below it. */
+.main:has(> .view-status .status-pill) .subagents-tabs {
+  padding-top: var(--status-space);
+}
+.subagents-tab {
+  min-height: 32px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  outline-offset: -2px;
+  transition:
+    background-color 0.2s,
+    color var(--quick);
+}
+.subagents-tab:active {
+  transition-duration: 0s;
+  background: var(--selected);
+}
+@media (hover: hover) {
+  .subagents-tab:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+.subagents-tab[aria-selected='true'] {
+  background: var(--selected);
+  color: var(--text);
+}
+@media (forced-colors: active) {
+  .subagents-tab[aria-selected='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+.subagents-list {
+  margin: 0 -8px;
+}
+/* Rows off screen cost no style, layout or animation, so thousands stay smooth on a phone. */
+.subagents-list > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 36px;
+}
+.subagents-empty {
+  margin: 64px 0;
+  color: var(--muted);
+  text-align: center;
+  font-size: 13px;
+}
+.subagents-failure {
+  margin: 8px 0 0;
+}
+.subagents-panel .load-more {
+  margin: 8px auto 0;
+}
+.load-more[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
 .spinner {
   border: 1.5px solid var(--line);
   border-top-color: var(--muted);
@@ -2590,6 +2670,14 @@ label.settings-row {
   }
   .conversation.trace-view {
     padding: var(--status-space) 10px 16px;
+  }
+  .subagents-view {
+    padding: 0 16px 24px;
+  }
+  .subagents-tab {
+    min-height: 40px;
+    padding: 4px 16px;
+    font-size: 14px;
   }
   .trace-line {
     min-height: 38px;

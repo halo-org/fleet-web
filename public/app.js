@@ -20,6 +20,13 @@ import { RolePicker } from './roles.js';
 import { closeProviders, openProviders } from './connections.js';
 import { providerRoute } from './providers.js';
 import { closeSkills, openSkills } from './skill-view.js';
+import {
+  closeSubagents,
+  forgetSubagents,
+  openSubagents,
+  refreshSubagents,
+} from './subagent-view.js';
+import { hasSubagents, subagentsRoute } from './subagents.js';
 import { listSkills, skillRoute } from './skills.js';
 import { hasUsage } from './usage.js';
 import { closeUsage, openUsage } from './usage-view.js';
@@ -82,6 +89,8 @@ let settledLoaded = false;
 let settledLoading = false;
 let focused = null;
 const bookmarks = new Map();
+// Subagents left through the header's Subagents link, which takes focus again on their return.
+const leftForSubagents = new Set();
 // Agents known outside the agent list. It holds a subagent only once its parent's children are
 // listed, and starts again without them after a reconnect.
 const agentsKnown = new Map();
@@ -89,6 +98,8 @@ let roleView = null;
 let providerPage = null;
 let skillPage = null;
 let usagePage = null;
+// The agent whose Subagents page is open.
+let subagentsPage = null;
 let trace = false;
 let sending = false;
 const interrupting = new Set();
@@ -148,6 +159,7 @@ function roleTitle(name) {
 function showRoleTitles() {
   renderSidebar();
   scheduleRender(false);
+  refreshSubagents();
 }
 
 function title(agent) {
@@ -391,8 +403,10 @@ function renderSidebar() {
   const stalled = stalledRoots(list.agents.values(), focused?.stallShown ? focusedRoot() : null);
   const active = document.activeElement?.closest('.agent-row');
   const pinned = list.pinned();
+  // An agent's Subagents page belongs to it.
+  const open = focused?.id ?? subagentsPage?.id;
   $('pinned').hidden = !pinned.length || sidebarView !== 'pending';
-  renderAgentList($('list-pinned'), pinned, focused?.id, title, roleTitle, stalled);
+  renderAgentList($('list-pinned'), pinned, open, title, roleTitle, stalled);
   for (const inbox of ['pending', 'busy', 'snoozed', 'settled']) {
     const agents = list.section(inbox, stalled);
     const empty =
@@ -401,7 +415,7 @@ function renderSidebar() {
         : inbox === 'settled' && settledLoading
           ? 'Loading…'
           : `No ${views[inbox].toLowerCase()} agents`;
-    renderAgentList($(`list-${inbox}`), agents, focused?.id, title, roleTitle, stalled, empty);
+    renderAgentList($(`list-${inbox}`), agents, open, title, roleTitle, stalled, empty);
     $(`list-${inbox}`).hidden = inbox !== sidebarView;
     if (inbox === 'busy' || inbox === 'snoozed') $(`count-${inbox}`).textContent = agents.length;
   }
@@ -440,6 +454,13 @@ function canOpenMenu() {
   return known && !isSubagent() && !inboxWriting;
 }
 
+/** Subagents are never removed alone, so once one is found the agent keeps the way to them. */
+function listsSubagents() {
+  if (!focused) return false;
+  focused.subagentsFound = hasSubagents(focused.id, focused.subagentsFound, list.agents.values());
+  return focused.subagentsFound;
+}
+
 /**
  * The header's menu button for a root agent, labeled with its inbox state. A settled agent
  * opened by its address is not in the list until Settled is opened, so its state is not known.
@@ -474,6 +495,10 @@ function renderInboxStatus(summary, known) {
   $('inbox-until').textContent = until ? `Until ${until}` : '';
   $('inbox-until').hidden = !until;
   const active = document.activeElement;
+  const subagents = listsSubagents();
+  $('open-subagents').hidden = !subagents;
+  $('open-subagents').href = `#agent/${focused.id}/subagents`;
+  $('subagents-separator').hidden = !subagents;
   $('rename').hidden = !focused.log.metadata;
   $('pin').textContent = pinned ? 'Unpin' : 'Pin';
   $('pin').hidden = !summary || inbox === 'settled';
@@ -508,8 +533,10 @@ function renderHeader() {
   const summary = focused && list.agents.get(focused.id);
   const known = !!focused?.log.metadata;
   const parent = focused?.log.metadata?.parent || summary?.parent;
-  $('header-parent').hidden = !parent;
-  $('header-parent').parentElement.classList.toggle('inspecting', !!parent);
+  // The Subagents page sits below its agent as a subagent does below its parent.
+  const above = parent || subagentsPage;
+  $('header-parent').hidden = !above;
+  $('header-parent').parentElement.classList.toggle('inspecting', !!above);
   if (parent) {
     const name = title(
       parentAgent(focused, parent.agent) || { id: parent.agent, role: 'Parent agent' },
@@ -518,17 +545,32 @@ function renderHeader() {
     $('header-parent-name').textContent = name;
     $('header-parent').title = `Back to the creating call in ${name}`;
     $('header-parent').setAttribute('aria-label', `Back to ${name}'s trace`);
+  } else if (subagentsPage) {
+    const id = subagentsPage.id;
+    const name = title(
+      newestMetadata(list.agents.get(id), agentsKnown.get(id)) || { id, role: 'Agent' },
+    );
+    $('header-parent').href = `#agent/${id}`;
+    $('header-parent-name').textContent = name;
+    $('header-parent').title = `Back to ${name}`;
+    $('header-parent').setAttribute('aria-label', `Back to ${name}`);
   }
   // The composer keeps its place while a conversation loads. Until Fleet says whether the
   // agent takes messages, it can't be used; after that, sending waits until it is ready.
   $('composer-form').hidden = !!parent;
   $('composer-form').inert = !!focused && !known && !summary;
-  $('main').classList.toggle('inspecting', !!parent);
+  $('main').classList.toggle('inspecting', !!above);
   $('header-title').textContent = focused
     ? title(summary || focused.log.metadata || { id: focused.id, role: 'Agent' })
-    : roleView?.title || providerPage?.title || skillPage?.title || usagePage?.title || 'New agent';
+    : subagentsPage
+      ? 'Subagents'
+      : roleView?.title ||
+        providerPage?.title ||
+        skillPage?.title ||
+        usagePage?.title ||
+        'New agent';
   document.title =
-    focused || roleView || providerPage || skillPage || usagePage
+    focused || subagentsPage || roleView || providerPage || skillPage || usagePage
       ? `${$('header-title').textContent} · Fleet`
       : 'Fleet';
   $('header-title').title = $('header-title').textContent;
@@ -558,6 +600,13 @@ function renderHeader() {
   $('trace').hidden = !known;
   $('trace').setAttribute('aria-pressed', String(trace));
   renderInboxStatus(parent ? null : summary, known && !parent);
+  // A subagent has no status menu, so the way to its own subagents is in the header.
+  $('header-subagents').hidden = !parent || !listsSubagents();
+  if (parent) $('header-subagents').href = `#agent/${focused.id}/subagents`;
+  if (focused?.focusSubagents && !$('header-subagents').hidden) {
+    focused.focusSubagents = false;
+    $('header-subagents').focus({ preventScroll: true });
+  }
   const role = focused?.log.metadata?.role || summary?.role;
   renderRoleLink($('composer-role'), parent ? '' : role);
   renderRoleLink($('subagent-role'), parent ? role : '');
@@ -688,7 +737,10 @@ function toggleTrace() {
 }
 
 function rememberView() {
-  if (!focused?.positioned || focused.deleted) return;
+  if (!focused || focused.deleted) return;
+  if (document.activeElement === $('header-subagents')) leftForSubagents.add(focused.id);
+  else leftForSubagents.delete(focused.id);
+  if (!focused.positioned) return;
   const active = document.activeElement?.closest('.trace-agent');
   const link = active && $('events').contains(active) ? active : null;
   const running = active && $('background').contains(active) ? active : null;
@@ -922,6 +974,10 @@ async function connectList(resume = true) {
     settledNext = undefined;
     list.page(first.data);
     if (focused && trace) void loadChildren(focused);
+    // The new list may have missed what the old one learned, including a deletion.
+    if (focused && !focused.subagentsFound) void findSubagents(focused);
+    if (subagentsPage) readSubagentsAgent(subagentsPage);
+    refreshSubagents();
     if (isStalled(focused?.log.activity)) scheduleRender(false);
     renderSidebar();
     if (!resume || !listRevision) listRevision = first.revision;
@@ -939,6 +995,7 @@ async function connectList(resume = true) {
         listRevision = event.id;
         agentsRemoved(list.update(JSON.parse(event.data), event.id), true);
         renderSidebar();
+        refreshSubagents();
         // Subagent summaries carry their status in Trace and a stall reason in chat.
         if (trace || isStalled(focused?.log.activity)) scheduleRender(false);
       },
@@ -992,6 +1049,19 @@ async function readParent(view, id) {
     if (focused === view) renderHeader();
   } catch {
     // Without it, the link names the parent by its ID.
+  }
+}
+
+/** Whether the agent has a subagent, so that its menu or header leads to them. */
+async function findSubagents(view) {
+  const collection = list;
+  try {
+    const { data } = await read(`/agents?parent=${view.id}&limit=1`, view.controller);
+    if (collection === list) list.page(data);
+    view.subagentsFound ||= data.agents.length > 0;
+    if (focused === view) renderHeader();
+  } catch {
+    // The way to them shows once one arrives in the collection.
   }
 }
 
@@ -1210,6 +1280,17 @@ async function openAgent(id, call) {
     restore: saved,
     positioned: false,
   };
+  if (leftForSubagents.has(id)) {
+    // Its link showed when it was left, and subagents are never removed alone. Focus returns to
+    // the link once it shows, unless the reader moves first.
+    view.subagentsFound = view.focusSubagents = true;
+    for (const type of ['keydown', 'pointerdown'])
+      addEventListener(type, () => (view.focusSubagents = false), {
+        capture: true,
+        once: true,
+        signal: controller.signal,
+      });
+  }
   focused = view;
   stopGlide();
   following = false;
@@ -1240,6 +1321,7 @@ async function openAgent(id, call) {
   renderSidebar();
   updateConnection();
   if (list.deleted.has(id)) return showError('This agent was deleted.');
+  void findSubagents(view);
   try {
     const base = `/agents/${id}`;
     const children = trace ? loadChildren(view) : Promise.resolve();
@@ -1396,6 +1478,7 @@ function showView(view) {
   $('providers-view').hidden = view !== 'providers';
   $('skills-view').hidden = view !== 'skills';
   $('usage-view').hidden = view !== 'usage';
+  $('subagents-view').hidden = view !== 'subagents';
   if (!composer) return;
   // The composer is the same control in every view, so it moves to its new place.
   glide($('composer-form'), composer);
@@ -1616,6 +1699,9 @@ function route() {
   skillPage = null;
   closeUsage();
   usagePage = null;
+  closeSubagents();
+  subagentsPage?.controller.abort();
+  subagentsPage = null;
   const match = /^#agent\/(\d{1,39})(?:\?(.*))?$/.exec(location.hash);
   if (match) {
     void openAgent(match[1], new URLSearchParams(match[2]).get('call'));
@@ -1633,7 +1719,10 @@ function route() {
   const roles = /^#roles(?:\/([^/]+)(\/edit)?)?$/.exec(location.hash);
   const providers = providerRoute(location.hash);
   const skills = skillRoute(location.hash);
-  if (providers) {
+  const subagents = subagentsRoute(location.hash);
+  if (subagents) {
+    openSubagentsPage(subagents);
+  } else if (providers) {
     showView('providers');
     showError('');
     scrollArea.scrollTop = 0;
@@ -1668,6 +1757,55 @@ function route() {
   }
   renderSidebar();
   updateConnection();
+}
+
+/** An agent's subagents, live or ended, on a page of their own. */
+function openSubagentsPage(id) {
+  const page = { id, controller: new AbortController(), found: !!list.agents.get(id) };
+  subagentsPage = page;
+  showView('subagents');
+  showError('');
+  if (list.deleted.has(id)) {
+    // The page lists nothing, not even what it listed before.
+    $('subagents-view').hidden = true;
+    renderHeader();
+    return showError('This agent was deleted.');
+  }
+  const returned = openSubagents($('subagents-view'), id, {
+    collection: () => list,
+    signal: () => listController?.signal,
+    read: (path, signal) => read(path, { signal }),
+    scrollArea,
+    title,
+    roleTitle,
+  });
+  renderHeader();
+  const active = document.activeElement;
+  if (!returned && (!active || active === document.body || !active.getClientRects().length))
+    $('header-title').focus({ preventScroll: true });
+  if (!page.found) readSubagentsAgent(page);
+}
+
+/**
+ * Reads the Subagents page's agent, for its name and to learn whether it still exists. An agent
+ * known to this page and missing now was deleted while the collection's updates were missed.
+ */
+function readSubagentsAgent(page) {
+  read(`/agents/${page.id}`, page.controller).then(
+    ({ data }) => {
+      page.found = true;
+      agentsKnown.set(page.id, newestMetadata(agentsKnown.get(page.id), data));
+      if (subagentsPage === page) renderHeader();
+    },
+    (error) => {
+      if (subagentsPage !== page || error.status !== 404) return;
+      if (page.found) agentsRemoved(list.delete(page.id), true);
+      else
+        showError(
+          list.deleted.has(page.id) ? 'This agent was deleted.' : 'This agent could not be found.',
+        );
+    },
+  );
 }
 
 // Async calls can outlive the turn, so stopping the turn leaves them running.
@@ -2076,8 +2214,8 @@ function agentsRemoved(ids, elsewhere = false) {
     requested = deletion.deleting || deletion.uncertain;
     confirmation.dialog.close();
   }
-  if (focused && removed.has(focused.id)) {
-    focused.deleted = true;
+  if (removed.has(focused?.id ?? subagentsPage?.id)) {
+    if (focused) focused.deleted = true;
     history.replaceState(null, '', '#new');
     route();
     // Typing must not carry on into the new-agent draft.
@@ -2104,6 +2242,8 @@ function forgetAgent(id) {
     if (element.dataset.agent === id) element.remove();
   deletions.delete(id);
   bookmarks.delete(id);
+  leftForSubagents.delete(id);
+  forgetSubagents(id);
   resumes.delete(id);
   interrupting.delete(id);
   stoppingBackground.delete(id);
@@ -2250,6 +2390,8 @@ function chooseInbox(choice) {
   $('inbox-button').focus({ preventScroll: true });
   choice();
 }
+// The item is a link, so it navigates as the menu closes.
+$('open-subagents').onclick = () => inboxMenu.close();
 $('rename').onclick = () => chooseInbox(openTitleEditor);
 $('stop-background').onclick = () => chooseInbox(() => void stopBackground());
 $('delete-agent').onclick = () => chooseInbox(confirmAgentDelete);
@@ -2415,6 +2557,7 @@ setInterval(() => {
   // Agent links show how long each agent has been in its state, and a stall's deadline gains or
   // loses its day at midnight.
   if (trace || isStalled(focused?.log.activity)) scheduleRender(false);
+  refreshSubagents();
 }, 60_000);
 route();
 void connectList();
