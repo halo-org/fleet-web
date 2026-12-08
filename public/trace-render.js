@@ -1,5 +1,5 @@
 import { node, icon, copyButton, contentText, contentImages, relativeTime } from './render.js';
-import { needsAttention, stallStatus } from './stalled.js';
+import { childStatus } from './subagents.js';
 import { outputSummary } from './trace.js';
 import { renderValue } from './value-view.js';
 
@@ -198,18 +198,8 @@ export function renderAgentLinks(list, agents, agentTitle, roleTitle) {
     const name = agentTitle(agent);
     // An untitled agent is already named after its role.
     const role = agent.title ? roleTitle(agent.role) : '';
-    const stall = stallStatus(agent);
-    const state = stall
-      ? stall.status
-      : agent.interrupt_pending
-        ? 'Interrupting…'
-        : agent.inbox === 'busy'
-          ? 'Working'
-          : 'Idle';
-    // The time is how long the agent has been in its inbox state, not since it stalled.
-    const status = agent.since && !stall ? `${state} · ${relativeTime(agent.since)}` : state;
-    const reason = stall?.reason || '';
-    const dot = needsAttention(agent) ? 'stalled' : agent.inbox === 'busy' ? 'busy' : 'pending';
+    const { dot, time, label, reason } = childStatus(agent);
+    const status = time ? `${label} · ${relativeTime(time)}` : label;
     item.dot.className = `state-dot ${dot}`;
     setText(item.name, name);
     setText(item.roleName, role);

@@ -93,8 +93,10 @@ Message drafts and an unconfirmed send are stored in this browser's local storag
 Trace is a compact activity timeline. Each tool call has its own row, with its result attached when it arrives. A toolkit's tool shows the toolkit's alias first, as in `linear · create_issue`. Expand a row for its full name, arguments, output, copy controls, and the original raw events. Arguments and structured output read as named values, with short ones beside their names and longer text below, and a row with no familiar argument is summarised by its names and values. Long lists and records show their first 50 rows and more on request. Copying gives their JSON, and **Raw events** shows the events as they are. A tool's text output is shown as the tool wrote it. Large outputs are excerpted until expanded further; copying always includes the full content. Reasoning starts collapsed, and turn boundaries and compaction use small markers. Open rows survive live updates and chat/trace toggles. Calls and results outside the loaded history remain visible and join up when earlier history is loaded. Running async calls outside it appear only in the running list.
 
 Tools that create agents show a small count in Trace. Expand the call for a list of their titles,
-roles and current activity, then follow a link to watch the child's ordinary conversation or trace.
-An untitled child is already named after its role, so its row leaves the role out. Children have
+roles and state, then follow a link to watch the child's ordinary conversation or trace. A child
+is **Working** or **Idle** while the call that created it runs, and **Ended** for good once that
+call has finished, each with how long it has been so. Only a working child's dot pulses. An
+untitled child is already named after its role, so its row leaves the role out. Children have
 no composer, title editor or inbox controls. The role title at the bottom of a child's conversation
 opens its role page, and the browser's Back returns to the child. The parent link returns to the creating
 call, loading earlier history until the call is found; navigation restores expanded rows, loaded
@@ -105,7 +107,8 @@ and never appear in sidebar sections or pins, including when they arrive through
 
 These links use the host's `parent: { agent, call }` metadata, not tool names. They require
 Fleet's subagent APIs from Fleet #12: parent metadata on agent details and collection summaries,
-`GET /agents?parent=`, and child summaries in the collection subscription. Child pages load when Trace is opened and
+`GET /agents?parent=`, and child summaries in the collection subscription. Children's states
+require Fleet #82: `state` on child summaries. Child pages load when Trace is opened and
 merge by summary version, so older pages cannot undo newer updates or deletions. A failed child
 listing has its own retry without discarding the conversation.
 
@@ -149,6 +152,7 @@ The server versions the shell from its file contents, including the Markdown lib
 - `public/trace-render.js`: keyed trace rows and expandable inline details.
 - `public/background.js`: Trace's list of running async calls.
 - `public/stalled.js`: stalled agents' wording, the search for a stalled subagent, and resuming.
+- `public/subagents.js`: subagents' states and their wording.
 - `public/deletion.js`: deleting an agent, its retries and its confirmation text.
 - `public/app.js`: navigation, subscriptions, and interactions.
 - `public/scroll.js`: where a following conversation scrolls as content arrives, and where a glide is at each moment.
@@ -217,7 +221,7 @@ npm test
 
 `nix flake check` runs both and builds the package and container image.
 
-Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, stall reasons, deadlines and resumes, which agents the sidebar marks stalled, agent deletion and its retries, sign-in choices and OAuth attempts, provider grouping, status and page addresses, provider access wording, grants and management requests, skill addresses, frontmatter, archives and writes, usage periods across daylight saving changes, bars, series, colors and number formats, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
+Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, subagents' states, stall reasons, deadlines and resumes, which agents the sidebar marks stalled, agent deletion and its retries, sign-in choices and OAuth attempts, provider grouping, status and page addresses, provider access wording, grants and management requests, skill addresses, frontmatter, archives and writes, usage periods across daylight saving changes, bars, series, colors and number formats, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
 
 ## Package
 

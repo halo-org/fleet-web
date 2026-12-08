@@ -14,6 +14,15 @@ const summary = (version, inbox = 'pending') => ({
   role: 'test',
   position: `${inbox}:10:7`,
 });
+// A subagent's summary has a parent and a state in place of an inbox.
+const child = (id, parent, version = '8', state = 'idle') => ({
+  id,
+  version,
+  role: 'test',
+  parent: { agent: parent, call: 'a' },
+  state,
+  position: `${state}:10:${id}`,
+});
 
 test('merges collection pages without replacing newer updates', () => {
   const list = new AgentList();
@@ -313,12 +322,9 @@ test('orders cursors beyond JavaScript number precision', () => {
 
 test('child summaries stay out of every sidebar section and pins', () => {
   const list = new AgentList();
-  const children = ['pending', 'busy', 'snoozed', 'settled'].map((inbox, i) => ({
-    ...summary('10', inbox),
-    id: String(i + 2),
-    pinned: 1,
-    parent: { agent: '1', call: 'delegate' },
-  }));
+  const children = ['working', 'idle', 'ended'].map((state, i) =>
+    child(String(i + 2), '1', '10', state),
+  );
   list.page({ agents: [summary('1')] });
   list.update({ agents: children }, '10');
 
@@ -334,13 +340,13 @@ test('child summaries stay out of every sidebar section and pins', () => {
 
 test('child pages cannot replace newer collection updates or resurrect removed children', () => {
   const list = new AgentList();
-  const child = { ...summary('8'), parent: { agent: '1', call: 'a' } };
-  const current = { ...child, version: '12', inbox: 'busy', title: 'Working' };
+  const idle = child('7', '1');
+  const current = { ...child('7', '1', '12', 'working'), title: 'Working' };
   list.update({ agents: [current] }, '12');
-  list.page({ agents: [child] });
+  list.page({ agents: [idle] });
   assert.deepEqual(list.children('1'), [current]);
 
-  list.update({ removed: [child.id] }, '13');
+  list.update({ removed: [idle.id] }, '13');
   list.page({ agents: [current] });
   assert.deepEqual(list.children('1'), []);
 });
@@ -350,11 +356,7 @@ test('child lists include only direct children and order large IDs without loss 
   const small = '340282366920938463463374607431768211454';
   const large = '340282366920938463463374607431768211455';
   list.page({
-    agents: [
-      { ...summary('1'), id: large, parent: { agent: '1', call: 'a' } },
-      { ...summary('1'), id: '3', parent: { agent: large, call: 'a' } },
-      { ...summary('1'), id: small, parent: { agent: '1', call: 'b' } },
-    ],
+    agents: [child(large, '1', '1'), child('3', large, '1'), child(small, '1', '1')],
   });
   assert.deepEqual(
     list.children('1').map((agent) => agent.id),
@@ -368,13 +370,13 @@ test('child lists include only direct children and order large IDs without loss 
 
 test('a deleted agent and its subagents stay gone after stale pages and updates', () => {
   const list = new AgentList();
-  const child = { ...summary('8'), id: '9', parent: { agent: '7', call: 'a' } };
-  const grandchild = { ...summary('8'), id: '10', parent: { agent: '9', call: 'b' } };
-  list.page({ agents: [summary('8'), child, grandchild, { ...summary('8'), id: '11' }] });
+  const subagent = child('9', '7');
+  const grandchild = child('10', '9');
+  list.page({ agents: [summary('8'), subagent, grandchild, { ...summary('8'), id: '11' }] });
 
   assert.deepEqual(list.delete('7'), ['7', '9', '10']);
   assert.deepEqual(list.delete('7'), []);
-  list.page({ agents: [summary('8'), child] });
+  list.page({ agents: [summary('8'), subagent] });
   list.update({ agents: [summary('12', 'busy')] }, '12');
   assert.deepEqual(
     list.agents.values().map((agent) => agent.id),
@@ -394,8 +396,8 @@ test('late subagent summaries under a deleted parent stay gone', () => {
   const list = new AgentList();
   list.page({ agents: [summary('8')] });
   list.delete('7');
-  list.update({ agents: [{ ...summary('9'), id: '8', parent: { agent: '7', call: 'a' } }] }, '9');
-  list.page({ agents: [{ ...summary('9'), id: '10', parent: { agent: '8', call: 'b' } }] });
+  list.update({ agents: [child('8', '7', '9')] }, '9');
+  list.page({ agents: [child('10', '8', '9')] });
 
   assert.deepEqual(list.agents.values(), []);
   assert.deepEqual([...list.deleted], ['7', '8', '10']);
