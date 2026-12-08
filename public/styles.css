@@ -476,10 +476,12 @@ textarea::placeholder {
   display: inline-block;
   flex-shrink: 0;
 }
-.state-dot.pending {
+.state-dot.pending,
+.state-dot.idle {
   background: var(--accent);
 }
-.state-dot.busy {
+.state-dot.busy,
+.state-dot.working {
   background: var(--amber);
   animation: pulse 1.6s ease-in-out infinite;
 }
