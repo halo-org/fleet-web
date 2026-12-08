@@ -171,10 +171,14 @@ function updateSection(section) {
   section.more.textContent = `Show all ${section.text.length.toLocaleString()} characters`;
 }
 
-/** Links to agents, keyed by ID so focus and position survive status updates. */
+/**
+ * Links to agents, keyed by ID so focus and position survive status updates. Only rows that
+ * change are written, and a row that moves is the only one moved, so long lists stay cheap.
+ */
 export function renderAgentLinks(list, agents, agentTitle, roleTitle) {
+  const listed = new Set(agents.map((agent) => agent.id));
+  for (const item of [...list.children]) if (!listed.has(item.dataset.id)) item.remove();
   const old = new Map([...list.children].map((item) => [item.dataset.id, item]));
-  const keep = new Set();
   let position = list.firstElementChild;
   for (const agent of agents) {
     let item = old.get(agent.id);
@@ -200,20 +204,27 @@ export function renderAgentLinks(list, agents, agentTitle, roleTitle) {
     const role = agent.title ? roleTitle(agent.role) : '';
     const { dot, time, label, reason } = childStatus(agent);
     const status = time ? `${label} · ${relativeTime(time)}` : label;
-    item.dot.className = `state-dot ${dot}`;
-    setText(item.name, name);
-    setText(item.roleName, role);
-    item.roleName.hidden = !role;
-    setText(item.status, status);
-    setText(item.reason, reason);
-    item.reason.hidden = !reason;
-    item.link.title = `Open ${name}`;
-    item.link.setAttribute('aria-label', [name, role, status, reason].filter(Boolean).join(' · '));
-    keep.add(item);
+    const signature = [dot, name, role, status, reason].join('\n');
+    if (item.signature !== signature) {
+      item.signature = signature;
+      item.dot.className = `state-dot ${dot}`;
+      setText(item.name, name);
+      setText(item.roleName, role);
+      item.roleName.hidden = !role;
+      setText(item.status, status);
+      setText(item.reason, reason);
+      item.reason.hidden = !reason;
+      item.link.title = `Open ${name}`;
+      item.link.setAttribute(
+        'aria-label',
+        [name, role, status, reason].filter(Boolean).join(' · '),
+      );
+    }
+    // A row in the way that moved later is passed over here and placed when its turn comes.
+    if (position && position !== item && position.nextElementSibling === item) position = item;
     if (item !== position) list.insertBefore(item, position);
     position = item.nextElementSibling;
   }
-  for (const item of [...list.children]) if (!keep.has(item)) item.remove();
 }
 
 function updateAgents(element) {
