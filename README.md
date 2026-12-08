@@ -77,8 +77,9 @@ When a service asks for more access than its sign-in granted, the connection say
 - Quiet connection status. A working connection shows nothing, and neither do interruptions shorter than 4 seconds. Longer ones show a small “Reconnecting…” pill below the header, which becomes “Can’t reach Fleet” with Retry after 15 seconds, or “You’re offline” when the device has no network. On small screens the pill moves into the drawer while it is open, below its header. Errors that need you, such as a conversation that fails to load, show at once. Slow loads show “Loading…” after a second.
 - Markdown, code copying, and a trace toggle for reasoning, tool calls, results, and compaction.
 - Trace-only links to agents created by tool calls, with live activity and nested inspection.
+- A **Subagents** page for an agent with subagents, at `#agent/<id>/subagents`. **Subagents** at the top of the status menu opens it. A subagent has no status menu, so one with subagents of its own has a **Subagents** link in its header beside Trace, at every depth. Either shows once Fleet lists a subagent for the agent, so an agent without them shows nothing new. The page has two views. **Live** lists working subagents, then idle ones, and **Ended** those whose creating call has finished, each newest first and with the same rows as Trace. Rows load 100 at a time, with **Load more** at the end. Ended loads when first shown. Subagents join, leave and move between the views as Fleet reports them, while the rows on screen stay where they are. A row opens the subagent's conversation, and Back returns to the same view, rows and place. A failed load says so with **Retry** and keeps the rows already loaded. There are no counts, since Fleet does not count subagents.
 - Scrolling that follows new content until a response fills the screen, then stops so it reads from the top. Large jumps glide, or stay put when the response start is already visible. A glide reaches the end of a reply that is still streaming in about a third of a second. Scrolling by the reader, or focus moving, ends it and leaves the view where they put it. Scrolling up or opening a Trace row stops following; returning to the end or using the latest button resumes it. Switching between chat and Trace keeps the same event in view, and switching back without scrolling returns to the exact position. A conversation left at its end reopens at its end.
-- A status menu in the header to rename, pin or unpin an agent, and to settle, restore, or snooze an idle agent, with optimistic concurrency. While an agent works the menu offers renaming, pinning, stopping background work during async calls, and deletion. On phones the menu is a sheet.
+- A status menu in the header to open an agent's subagents, to rename, pin or unpin it, and to settle, restore, or snooze an idle agent, with optimistic concurrency. While an agent works the menu offers renaming, pinning, stopping background work during async calls, and deletion. On phones the menu is a sheet.
 - **Delete agent…** at the end of the status menu permanently deletes the agent with its subagents and their history, after confirmation. It is offered for any agent in the sidebar, including working ones, whose running work stops. Subagents have no status menu and go with their root. The agent stays listed until Fleet confirms the deletion. If the response is lost, Retry sends the same request, which Fleet accepts again. An agent deleted here or in another browser leaves the sidebar and the open view, which returns to the new-agent page. Its draft, images, unconfirmed send, saved reading position and notification are removed from this browser.
 - Server-backed titles, changed with **Rename…** in the status menu. A settled agent opened by its address before Settled is loaded has a **More** menu with Rename alone.
 - Local drafts, keyboard shortcuts, and mobile navigation.
@@ -107,10 +108,12 @@ and never appear in sidebar sections or pins, including when they arrive through
 
 These links use the host's `parent: { agent, call }` metadata, not tool names. They require
 Fleet's subagent APIs from Fleet #12: parent metadata on agent details and collection summaries,
-`GET /agents?parent=`, and child summaries in the collection subscription. Children's states
-require Fleet #82: `state` on child summaries. Child pages load when Trace is opened and
+`GET /agents?parent=`, and child summaries in the collection subscription. Children's states and
+the Subagents page require Fleet #82: `state` on child summaries, and `state` and backward paging
+on `GET /agents?parent=`. Child pages load when Trace is opened and
 merge by summary version, so older pages cannot undo newer updates or deletions. A failed child
-listing has its own retry without discarding the conversation.
+listing has its own retry without discarding the conversation. The Subagents page reads its own
+pages, by state, and merges them into the same summaries.
 
 Stalled agents require Fleet #38: `stalled` and `stalled_descendants` on agent activity and
 collection summaries, and `POST /agents/{id}/resumes`. Reasons are described in
@@ -152,7 +155,8 @@ The server versions the shell from its file contents, including the Markdown lib
 - `public/trace-render.js`: keyed trace rows and expandable inline details.
 - `public/background.js`: Trace's list of running async calls.
 - `public/stalled.js`: stalled agents' wording, the search for a stalled subagent, and resuming.
-- `public/subagents.js`: subagents' states and their wording.
+- `public/subagents.js`: subagents' states and wording, the Subagents page's address, and its pages by state.
+- `public/subagent-view.js`: the Subagents page, its views, loading and rows that keep their place.
 - `public/deletion.js`: deleting an agent, its retries and its confirmation text.
 - `public/app.js`: navigation, subscriptions, and interactions.
 - `public/scroll.js`: where a following conversation scrolls as content arrives, and where a glide is at each moment.
@@ -221,7 +225,7 @@ npm test
 
 `nix flake check` runs both and builds the package and container image.
 
-Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, subagents' states, stall reasons, deadlines and resumes, which agents the sidebar marks stalled, agent deletion and its retries, sign-in choices and OAuth attempts, provider grouping, status and page addresses, provider access wording, grants and management requests, skill addresses, frontmatter, archives and writes, usage periods across daylight saving changes, bars, series, colors and number formats, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
+Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, subagents' states and the Subagents page's pages and views, stall reasons, deadlines and resumes, which agents the sidebar marks stalled, agent deletion and its retries, sign-in choices and OAuth attempts, provider grouping, status and page addresses, provider access wording, grants and management requests, skill addresses, frontmatter, archives and writes, usage periods across daylight saving changes, bars, series, colors and number formats, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
 
 ## Package
 

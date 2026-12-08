@@ -452,14 +452,16 @@
 .main[data-view='roles'] .composer-dock,
 .main[data-view='providers'] .composer-dock,
 .main[data-view='skills'] .composer-dock,
-.main[data-view='usage'] .composer-dock {
+.main[data-view='usage'] .composer-dock,
+.main[data-view='subagents'] .composer-dock {
   padding-top: 0;
   padding-bottom: var(--safe-bottom);
 }
 .main[data-view='roles'] .composer-dock::before,
 .main[data-view='providers'] .composer-dock::before,
 .main[data-view='skills'] .composer-dock::before,
-.main[data-view='usage'] .composer-dock::before {
+.main[data-view='usage'] .composer-dock::before,
+.main[data-view='subagents'] .composer-dock::before {
   content: none;
 }
 .main[data-view='roles'] .composer-form,
@@ -469,7 +471,9 @@
 .main[data-view='skills'] .composer-form,
 .main[data-view='skills'] .queued-messages,
 .main[data-view='usage'] .composer-form,
-.main[data-view='usage'] .queued-messages {
+.main[data-view='usage'] .queued-messages,
+.main[data-view='subagents'] .composer-form,
+.main[data-view='subagents'] .queued-messages {
   display: none;
 }
 .roles-view {
