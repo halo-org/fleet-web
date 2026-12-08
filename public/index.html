@@ -21,6 +21,7 @@
     <script type="module" src="/pwa.js"></script>
     <link rel="stylesheet" href="/connections.css" />
     <link rel="stylesheet" href="/skills.css" />
+    <link rel="stylesheet" href="/usage.css" />
   </head>
   <body class="app">
     <a class="skip-link" href="#composer">Skip to message</a>
@@ -142,6 +143,9 @@
           <a id="edit-skill" class="text-button" hidden
             ><span data-icon="edit"></span><span>Edit</span></a
           >
+          <button id="refresh-usage" class="text-button" type="button" hidden>
+            <span data-icon="refresh"></span><span>Refresh</span>
+          </button>
           <button id="trace" class="text-button" aria-pressed="false" title="Trace" hidden>
             <span data-icon="activity"></span><span class="trace-label">Trace</span>
           </button>
@@ -252,6 +256,7 @@
           hidden
         ></section>
         <section id="skills-view" class="roles-view" aria-label="Skills" hidden></section>
+        <section id="usage-view" class="roles-view usage-view" aria-label="Usage" hidden></section>
       </div>
       <div class="composer-dock">
         <button
@@ -416,6 +421,9 @@
         ></a>
         <a href="#providers" class="settings-row"
           >Providers<span data-icon="chevron"></span
+        ></a>
+        <a id="settings-usage" href="#usage" class="settings-row" hidden
+          >Usage<span data-icon="chevron"></span
         ></a>
         <div id="notifications" hidden>
           <label class="settings-row">

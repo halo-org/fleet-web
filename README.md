@@ -41,6 +41,14 @@ Each page has its own address, so the back button leaves forms and returns to th
 
 **Import from zip** creates a skill from a zip archive with its files at the top level or in a single folder, leaving out macOS's `__MACOSX` folder. The archive is read in the browser. Its entries may be stored or deflated and are checked against their CRC-32. Encrypted and ZIP64 archives, names that are not UTF-8 and skills beyond Fleet's limits are refused before anything is written. The skill's name comes from the `name` line of the `SKILL.md` frontmatter. `SKILL.md` is written first, so an existing skill of that name is left as it is. If a file fails, the files before it stay in the new skill and the error names them.
 
+## Usage
+
+**Usage**, under **Settings**, shows the tokens Fleet recorded. It shows only when Fleet has `GET /usage`, from Fleet #81. **Day** is the last 24 hours by hour, **Week** and **Month** the last 7 and 30 days by day, and **Year** the last 12 months by month, each ending with the hour, day or month in progress. Days and months follow the device's time zone. A day across a daylight saving change has 23 or 25 hours, and Fleet is asked for the days on each side of the change at their own offset from UTC. Months are totalled from days in the browser.
+
+The page shows the period's tokens, with its input, output and calls. Calls count the responses and compactions Fleet stored, not requests to providers. A stacked bar chart shows tokens over the period by model or by role. With more than six, the five largest are shown and the rest are folded into Other. Pointing at a bar, focusing it or touching it shows its time and figures, and sliding a finger across the chart or pressing the arrow keys moves between bars. Hours, days and months without usage are gaps. Under the chart, the models or roles are listed by tokens, with their share of the period, in the chart's colors. A model is named by its ID, and by its provider too when two providers have a model of that ID. Choosing one shows only its usage, with the roles that used that model or the models that role used. Its name beside the period clears it. **Cache** is the share of input read from cache, with each bar's share beneath, and **Compaction** the share of tokens spent compacting context. While the app is open, the page keeps its period and choices, and a model or role keeps its color unless a larger one already has it.
+
+Usage is read when the page opens, when the period changes and with **Refresh**, with one request for the period, or one for each side of a daylight saving change. Fleet has no usage from before it started recording it, so earlier periods are empty.
+
 ## Sign-in
 
 A provider's page shows its connections. Fleet runs the OAuth exchange and stores the tokens; the browser only carries the provider's redirect back to Fleet.
@@ -74,7 +82,7 @@ When a service asks for more access than its sign-in granted, the connection say
 - **Delete agent…** at the end of the status menu permanently deletes the agent with its subagents and their history, after confirmation. It is offered for any agent in the sidebar, including working ones, whose running work stops. Subagents have no status menu and go with their root. The agent stays listed until Fleet confirms the deletion. If the response is lost, Retry sends the same request, which Fleet accepts again. An agent deleted here or in another browser leaves the sidebar and the open view, which returns to the new-agent page. Its draft, images, unconfirmed send, saved reading position and notification are removed from this browser.
 - Server-backed titles, changed with **Rename…** in the status menu. A settled agent opened by its address before Settled is loaded has a **More** menu with Rename alone.
 - Local drafts, keyboard shortcuts, and mobile navigation.
-- Optional push notifications when an agent finishes, turned on per browser under **Settings**, the gear at the foot of the sidebar. It also leads to **Roles**, **Skills** and **Providers**, and has the keyboard shortcuts and **Sign out**.
+- Optional push notifications when an agent finishes, turned on per browser under **Settings**, the gear at the foot of the sidebar. It also leads to **Roles**, **Skills**, **Providers** and **Usage**, and has the keyboard shortcuts and **Sign out**.
 - After a tap, a click or a swipe opens the drawer or a menu, the control that receives focus draws no ring until a key is pressed there. Forced colors still show it.
 - Quick, short motion. Rows and buttons respond when pressed. Menus and dialogs open and close in about a tenth of a second, and sheets and the drawer in about a quarter. A sheet follows a downward drag from its top or from content scrolled to its top, and closes when released past a third of its height or flicked. A tap outside a dialog closes it, unless an action is pending. Reduced motion turns it off, apart from a sheet following the finger that drags it.
 
@@ -159,6 +167,8 @@ The server versions the shell from its file contents, including the Markdown lib
 - `public/skills.js`: skill requests, page addresses, frontmatter, file contents and archives.
 - `public/skill-view.js`: the Skills pages, their forms and zip import.
 - `public/zip.js`: reading the files of a zip archive.
+- `public/usage.js`: usage requests, the bars of each period, totals, series, colors, and numbers and times in words.
+- `public/usage-view.js`: the Usage page, its chart, breakdown and cache share.
 - `public/connections.js`: the Providers pages, provider connections, API keys, and OAuth sign-in.
 - `public/provider-view.js`: the provider list grouped by plugin, provider pages and plugin pages.
 - `public/provider-forms.js`: the provider and plugin forms and their access review.
@@ -207,7 +217,7 @@ npm test
 
 `nix flake check` runs both and builds the package and container image.
 
-Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, stall reasons, deadlines and resumes, which agents the sidebar marks stalled, agent deletion and its retries, sign-in choices and OAuth attempts, provider grouping, status and page addresses, provider access wording, grants and management requests, skill addresses, frontmatter, archives and writes, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
+Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, stall reasons, deadlines and resumes, which agents the sidebar marks stalled, agent deletion and its retries, sign-in choices and OAuth attempts, provider grouping, status and page addresses, provider access wording, grants and management requests, skill addresses, frontmatter, archives and writes, usage periods across daylight saving changes, bars, series, colors and number formats, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
 
 ## Package
 

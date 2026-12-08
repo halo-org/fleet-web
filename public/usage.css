@@ -1,0 +1,627 @@
+/*
+ * Six series colors that stay apart in light and dark, and a quiet gray for Other. The breakdown
+ * names every series, so color is never the only label.
+ */
+.usage-view {
+  --series-0: #6366b8;
+  --series-1: #26897f;
+  --series-2: #c98a26;
+  --series-3: #c4577f;
+  --series-4: #3b88cc;
+  --series-5: #739c36;
+  --series-other: #bfbfc5;
+  --choice-on: var(--surface);
+}
+@media (prefers-color-scheme: dark) {
+  .usage-view {
+    --series-0: #9a9de6;
+    --series-1: #4fbfb1;
+    --series-2: #e3ad57;
+    --series-3: #ec8daf;
+    --series-4: #6cb2ec;
+    --series-5: #a3c96a;
+    --series-other: #55555d;
+    --choice-on: #3b3b41;
+  }
+}
+
+/* One of a few choices, drawn as a segmented control around native radio buttons. */
+.usage-choice {
+  display: flex;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--well);
+}
+.usage-choice label {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  transition:
+    background-color 0.2s,
+    color var(--quick),
+    box-shadow 0.2s;
+}
+/* The radio button covers its label and a little more, for a finger. */
+.usage-choice input {
+  position: absolute;
+  inset: -6px 0;
+  width: 100%;
+  height: calc(100% + 12px);
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .usage-choice label:hover {
+    color: var(--text);
+  }
+}
+.usage-choice label:has(:checked) {
+  background: var(--choice-on);
+  color: var(--text);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 1px 2px #0000001a;
+}
+.usage-choice label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.usage-period {
+  max-width: 340px;
+}
+.usage-by label {
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.usage-heading {
+  min-height: 28px;
+  padding-right: 0;
+}
+.usage-heading .usage-choice {
+  margin: -2px 0;
+}
+.usage-heading h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}
+
+/* The gutter beside the chart is as wide as the scale's widest figure, measured once drawn. */
+.usage-body {
+  --gutter: 0px;
+  transition: opacity var(--quick);
+}
+.usage-body.usage-loading {
+  opacity: 0.5;
+}
+.usage-notice {
+  margin: 24px 0 0;
+}
+.usage-body > .role-error {
+  margin-top: 24px;
+}
+
+/* The period's total, with the chosen model or role to clear. */
+.usage-summary {
+  min-height: 98px;
+  margin: 22px 0 26px;
+}
+.usage-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 26px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.usage-total {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 2px 0 0;
+}
+.usage-pending {
+  margin-left: auto;
+}
+.usage-figure {
+  font-size: 34px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.usage-unit {
+  color: var(--muted);
+  font-size: 15px;
+}
+.usage-none {
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+.usage-figures {
+  max-width: 60ch;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-filter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 2px 7px 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color 0.2s;
+}
+.usage-filter::before {
+  content: '';
+  position: absolute;
+  inset: -9px -4px;
+}
+.usage-filter svg {
+  width: 13px;
+  height: 13px;
+}
+.usage-filter:active {
+  background: var(--selected);
+}
+@media (hover: hover) {
+  .usage-filter:hover {
+    background: var(--selected);
+  }
+}
+.usage-filter-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-section + .usage-section {
+  margin-top: 26px;
+}
+.usage-card {
+  min-width: 0;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    0 1px 2px #0000000a;
+}
+
+/*
+ * The chart. Bars fill columns of equal width between the scale's lines, with its figures in a
+ * gutter to their right. Its height is fixed, so the page below it stays put as figures arrive.
+ */
+.usage-chart {
+  padding: 22px 16px 10px;
+}
+.usage-plot {
+  position: relative;
+  height: 180px;
+  margin-right: var(--gutter);
+}
+.usage-waiting {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.usage-scale {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.usage-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--level) * 100%);
+  border-top: 1px dashed var(--line);
+}
+.usage-line:last-child {
+  border-top-style: solid;
+}
+.usage-tick {
+  position: absolute;
+  left: 100%;
+  bottom: 0;
+  padding-left: 6px;
+  translate: 0 50%;
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.usage-bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  touch-action: pan-y;
+}
+.usage-bar {
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  outline-offset: -2px;
+  transition: background-color var(--quick);
+}
+.usage-bar.active {
+  background: var(--well);
+}
+.usage-stack {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 1px;
+  width: 64%;
+  max-width: 32px;
+  height: calc(var(--height) * 100%);
+  overflow: hidden;
+  border-radius: 3px 3px 1px 1px;
+  transform-origin: bottom;
+  transition: opacity var(--quick);
+}
+.usage-stack.used {
+  min-height: 2px;
+}
+.usage-stack.short {
+  gap: 0;
+}
+.usage-part {
+  flex: 1 1 0;
+  min-height: 0;
+  background: var(--color);
+}
+.usage-pointing .usage-bar:not(.active) .usage-stack {
+  opacity: 0.4;
+}
+.usage-grow .usage-stack {
+  animation: usage-grow 0.22s var(--ease-out) both;
+}
+@keyframes usage-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+.usage-axis {
+  display: flex;
+  height: 16px;
+  margin: 6px var(--gutter) 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-axis > span {
+  display: flex;
+  flex: 1 1 0;
+  justify-content: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* A bar's figures, beside it on the side with more room. */
+.usage-tip {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  width: max-content;
+  min-width: 128px;
+  max-width: min(240px, calc(100% + var(--gutter) + 24px));
+  padding: 8px 10px 9px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--card-edge),
+    var(--menu-shadow);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+.usage-tip p {
+  margin: 0;
+}
+.usage-tip-time {
+  color: var(--muted);
+}
+.usage-tip-total {
+  margin-bottom: 3px !important;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.usage-tip-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.usage-tip-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-tip-value {
+  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-tip-cache {
+  margin-top: 3px !important;
+  color: var(--muted);
+}
+.usage-swatch {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--color);
+}
+
+/* Models or roles by tokens, each with its share of the period. */
+.usage-list {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+.usage-list > li + li {
+  border-top: 1px solid var(--line);
+}
+.usage-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto 3.4em;
+  grid-template-areas:
+    'swatch name value share'
+    '. meter meter meter';
+  align-items: center;
+  gap: 7px 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 11px 16px 12px;
+  font-size: 13px;
+  text-align: left;
+  outline-offset: -2px;
+}
+button.usage-row {
+  transition: background-color 0.2s;
+}
+button.usage-row:active {
+  background: var(--selected);
+  transition-duration: 0s;
+}
+@media (hover: hover) {
+  button.usage-row:hover {
+    background: var(--hover);
+  }
+}
+.usage-row > .usage-swatch {
+  grid-area: swatch;
+}
+.usage-name {
+  grid-area: name;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.usage-detail {
+  color: var(--muted);
+  font-weight: 400;
+}
+.usage-value {
+  grid-area: value;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.usage-share {
+  grid-area: share;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.usage-meter {
+  grid-area: meter;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--well);
+}
+.usage-meter > span {
+  display: block;
+  width: calc(var(--share) * 100%);
+  height: 100%;
+  border-radius: 2px;
+  background: var(--color);
+}
+.usage-more {
+  margin: 8px 0 0 6px;
+}
+
+/* The share of input read from cache, with its trend beneath the chart's bars. */
+.usage-stat {
+  padding: 14px 16px 14px;
+}
+.usage-stat-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0;
+}
+.usage-stat-figure {
+  font-size: 22px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.usage-stat-text {
+  color: var(--muted);
+  font-size: 13px;
+}
+.usage-trend {
+  display: flex;
+  height: 40px;
+  margin: 12px var(--gutter) 0 0;
+}
+.usage-trend-bar {
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+}
+.usage-trend-bar > span {
+  width: 64%;
+  max-width: 32px;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(
+    to top,
+    var(--accent) calc(var(--share) * 100%),
+    var(--well) calc(var(--share) * 100%)
+  );
+  transition: opacity var(--quick);
+}
+.usage-trend.usage-pointing .usage-trend-bar:not(.active) > span {
+  opacity: 0.4;
+}
+.usage-stat-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-compaction {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin-top: 12px;
+  padding: 12px 16px;
+  font-size: 13px;
+}
+.usage-compaction-label {
+  font-weight: 500;
+}
+.usage-compaction-value {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.usage-compaction-note {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 761px) {
+  .usage-plot {
+    height: 200px;
+  }
+}
+@media (max-width: 760px) {
+  .usage-choice label {
+    min-height: 34px;
+    font-size: 14px;
+  }
+  .usage-by label {
+    min-height: 28px;
+    font-size: 13px;
+  }
+  .usage-heading {
+    min-height: 32px;
+  }
+  .usage-row {
+    min-height: 56px;
+    font-size: 14px;
+  }
+  .usage-share {
+    font-size: 13px;
+  }
+  .usage-period {
+    max-width: none;
+  }
+}
+@media (max-width: 480px) {
+  .usage-axis .usage-minor {
+    visibility: hidden;
+  }
+}
+
+/* Forced colors drop the palette, so series are drawn in text color, apart by thin gaps. */
+@media (forced-colors: active) {
+  .usage-part,
+  .usage-swatch,
+  .usage-meter > span {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .usage-stack {
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+  .usage-bar.active .usage-part {
+    background: Highlight;
+  }
+  .usage-meter,
+  .usage-trend-bar > span {
+    border: 1px solid CanvasText;
+  }
+  .usage-trend-bar > span {
+    forced-color-adjust: none;
+    background: linear-gradient(
+      to top,
+      CanvasText calc(var(--share) * 100%),
+      Canvas calc(var(--share) * 100%)
+    );
+  }
+  .usage-choice label:has(:checked) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .usage-tip,
+  .usage-filter {
+    border: 1px solid CanvasText;
+  }
+}
