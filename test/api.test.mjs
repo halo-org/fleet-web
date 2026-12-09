@@ -104,6 +104,40 @@ test('reconnects stalled subscriptions from the last applied revision', async (c
   assert.deepEqual(events, ['1', '2']);
 });
 
+test('an update without changes still moves where a subscription resumes from', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const stop = new AbortController();
+  context.after(() => stop.abort());
+  const requests = [];
+  const updates = [];
+  context.mock.method(globalThis, 'fetch', async (url, { headers, signal }) => {
+    requests.push([url, headers['last-event-id']]);
+    return eventStream(signal, (controller) => {
+      // Fleet passed over changes to other agents up to revision 300.
+      if (requests.length === 1)
+        controller.enqueue(new TextEncoder().encode('id: 300\nevent: update\ndata: {}\n\n'));
+      controller.close();
+    });
+  });
+
+  const subscription = subscribe('/agents/subscription?parent=1&call=a', {
+    after: '12',
+    signal: stop.signal,
+    onEvent: (event) => updates.push([event.type, event.id, JSON.parse(event.data)]),
+  });
+  await new Promise(setImmediate);
+  context.mock.timers.tick(500);
+  await new Promise(setImmediate);
+  stop.abort();
+  await subscription;
+
+  assert.deepEqual(updates, [['update', '300', {}]]);
+  assert.deepEqual(requests, [
+    ['/api/agents/subscription?parent=1&call=a', '12'],
+    ['/api/agents/subscription?parent=1&call=a', '300'],
+  ]);
+});
+
 test('reports why a subscription cannot resume, such as a deleted agent', async (context) => {
   context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
   const statuses = [];

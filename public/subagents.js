@@ -1,3 +1,4 @@
+import { VersionedMap } from './state.js';
 import { needsAttention, stallStatus } from './stalled.js';
 
 const states = { working: 'Working', idle: 'Idle', ended: 'Ended' };
@@ -47,15 +48,11 @@ export function childStatus(agent, clock) {
 }
 
 /**
- * Whether to offer an agent's Subagents page: one was found when it opened, one of its calls
- * counts one in `counts`, or one arrived since.
+ * Whether to offer an agent's Subagents page: one was found when it opened, or one of its calls
+ * counts one in `counts`. Only a call can create a subagent, and its count updates as it does.
  */
-export function hasSubagents(id, found, agents, counts) {
-  return (
-    found ||
-    counts.values().length > 0 ||
-    agents.some((agent) => agent.parent?.agent === id)
-  );
+export function hasSubagents(found, counts) {
+  return found || counts.values().length > 0;
 }
 
 // Decimal strings without leading zeros, compared as numbers without parsing thousands of them.
@@ -75,20 +72,24 @@ export function newestFirst(a, b) {
 
 /**
  * The pages of one agent's subagents loaded so far, by state, or of those one of its calls
- * created. Each view lists a continuous run
- * of Fleet's order: a state's agents from its newest to the oldest page loaded, and the next
- * state only once the one before it is complete. Agents that enter a state are its newest, so
- * they join at once. Summaries come from the agent list, merged by version, so an older page
- * can't undo a newer update.
+ * created, with their summaries. Each view lists a continuous run of Fleet's order: a state's
+ * agents from its newest to the oldest page loaded, and the next state only once the one before
+ * it is complete. Agents that enter a state are its newest, so they join at once. Summaries from
+ * pages and from the subscription are merged by version, so an older page can't undo a newer
+ * update. Agents in `deleted` stay out.
  */
 export class ChildPages {
   // Per state: `next` is undefined before the first page, a position to continue from, or null
   // once complete. `oldest` is the oldest agent loaded.
   sections = { working: {}, idle: {}, ended: {} };
+  agents = new VersionedMap();
+  // The lowest revision the pages were read at, from which their subscription starts.
+  revision = null;
 
-  constructor(parent, call = null) {
+  constructor(parent, call = null, deleted = new Set()) {
     this.parent = parent;
     this.call = call;
+    this.deleted = deleted;
   }
 
   /** Whether `agent` is one of the subagents these pages list. */
@@ -98,26 +99,57 @@ export class ChildPages {
     );
   }
 
+  /** The subscription to changes to the subagents these pages list. */
+  subscription() {
+    return `/agents/subscription?parent=${this.parent}${this.scope()}`;
+  }
+
   /** The request for a view's next page, or null when it is complete. */
   next(view) {
     for (const state of views[view]) {
       const { next } = this.sections[state];
       if (next === null) continue;
-      const call = this.call === null ? '' : `&call=${encodeURIComponent(this.call)}`;
       const from = next === undefined ? '' : `&from=${encodeURIComponent(next)}`;
       return {
         state,
-        path: `/agents?parent=${this.parent}${call}&state=${state}&direction=backward&limit=100${from}`,
+        path: `/agents?parent=${this.parent}${this.scope()}&state=${state}&direction=backward&limit=100${from}`,
       };
     }
     return null;
   }
 
-  /** Records a page for `state`, after merging its summaries into the list. */
-  page(state, data) {
+  /** Records a page for `state`, read at `revision`. */
+  page(state, data, revision) {
+    this.merge(data.agents);
+    if (this.revision === null || compare(revision, this.revision) < 0) this.revision = revision;
     const section = this.sections[state];
     section.next = data.next ?? null;
     if (data.agents.length) section.oldest = data.agents.at(-1);
+  }
+
+  /** Merges a subscription update at `revision`. Returns the subagents it reports deleted. */
+  update(data, revision) {
+    this.merge(data.agents || []);
+    const removed = data.removed || [];
+    for (const id of removed) this.agents.set(id, null, revision);
+    return removed;
+  }
+
+  scope() {
+    return this.call === null ? '' : `&call=${encodeURIComponent(this.call)}`;
+  }
+
+  merge(agents) {
+    for (const agent of agents)
+      if (this.lists(agent) && !this.deleted.has(agent.id))
+        this.agents.set(agent.id, agent, agent.version);
+  }
+
+  /** Keeps only the summaries the views list, as for a page that is left. */
+  trim() {
+    const listed = new Set([...this.rows('live'), ...this.rows('ended')].map((agent) => agent.id));
+    for (const id of [...this.agents.records.keys()])
+      if (!listed.has(id)) this.agents.records.delete(id);
   }
 
   started(view) {
@@ -140,9 +172,9 @@ export class ChildPages {
     return true;
   }
 
-  /** The view's agents among the current summaries in `agents`. */
-  rows(view, agents) {
-    const children = agents.filter((agent) => this.lists(agent));
+  /** The view's agents, as last reported. */
+  rows(view) {
+    const children = this.agents.values().filter((agent) => !this.deleted.has(agent.id));
     const rows = [];
     for (const state of views[view]) {
       const { next, oldest } = this.sections[state];
