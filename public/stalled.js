@@ -188,14 +188,15 @@ export function stallStatus(agent, clock) {
 }
 
 /**
- * Finds a stalled agent below `id`, nearest first. `children(id)` resolves to an agent's child
- * summaries. Only branches that report stalled agents are visited.
+ * Finds a stalled agent below `id`, nearest first and then by ID. `read(path)` resolves to a page
+ * of agents. Only branches that report stalled agents are visited.
  */
-export async function findStalled(id, children) {
+export async function findStalled(id, read) {
   const queue = [id];
   const seen = new Set(queue);
   while (queue.length) {
-    const agents = await children(queue.shift());
+    const agents = await readChildren(queue.shift(), read);
+    agents.sort((a, b) => compare(a.id, b.id));
     const stalled = agents.find((agent) => agent.stalled);
     if (stalled) return stalled;
     for (const agent of agents) {
@@ -206,6 +207,89 @@ export async function findStalled(id, children) {
     }
   }
   return null;
+}
+
+/** Every page of an agent's children. */
+async function readChildren(parent, read) {
+  const agents = [];
+  let next;
+  do {
+    const from = next ? `&from=${encodeURIComponent(next)}` : '';
+    const page = await read(`/agents?parent=${parent}&limit=100${from}`);
+    agents.push(...page.agents);
+    next = page.next;
+  } while (next);
+  return agents;
+}
+
+/**
+ * The stalled agent below agent `id` that its notice names. `read(path, signal)` resolves to the
+ * data Fleet returns, and `changed()` is called when a search or read ends.
+ *
+ * Any change to the agent's activity starts a new search, since a change below can leave its count
+ * as it was. Until the search ends, the agent found before keeps its place unless the count fell.
+ * A stalled agent's
+ * reason or deadline can also change while it stays stalled, which changes nothing above it, so
+ * `reread()` reads the agent found again.
+ */
+export class StalledSearch {
+  search = null;
+  found = null;
+  count = 0;
+
+  constructor(id, read, changed) {
+    this.id = id;
+    this.read = read;
+    this.changed = changed;
+  }
+
+  /** The stalled agent below for the agent's `activity` at `revision`, once found. */
+  agent(activity, revision) {
+    const count = activity.stalled_descendants > 0 ? activity.stalled_descendants : 0;
+    // A lower count can be the agent found before recovering, and none below means it has.
+    if (count < this.count) this.found = null;
+    this.count = count;
+    if (activity.stalled || !count) {
+      this.search?.controller.abort();
+      this.search = null;
+      return null;
+    }
+    if (this.search?.revision !== revision) this.start(revision);
+    const found = this.search.found === undefined ? this.found : this.search.found;
+    return found?.stalled ? found : null;
+  }
+
+  /** A failure or a race with a cleared stall finds nothing, and the notice stays general. */
+  start(revision) {
+    this.search?.controller.abort();
+    const controller = new AbortController();
+    const search = { revision, controller, found: undefined };
+    this.search = search;
+    findStalled(this.id, (path) => this.read(path, controller.signal))
+      .then(
+        (found) => (search.found = this.found = found),
+        () => (search.found = null),
+      )
+      .finally(() => {
+        if (!controller.signal.aborted) this.changed();
+      });
+  }
+
+  async reread() {
+    const search = this.search;
+    const found = search?.found;
+    if (!found?.stalled) return;
+    const { signal } = search.controller;
+    try {
+      const activity = await this.read(`/agents/${found.id}/activity`, signal);
+      if (signal.aborted) return;
+      const { stalled, stalled_until, stalled_descendants } = activity;
+      search.found = this.found = { ...found, stalled, stalled_until, stalled_descendants };
+      this.changed();
+    } catch {
+      // The notice keeps what it last said.
+    }
+  }
 }
 
 /**

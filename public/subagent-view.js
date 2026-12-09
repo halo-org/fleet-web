@@ -1,10 +1,12 @@
+import { subscribe } from './api.js';
 import { node } from './render.js';
+import { compare } from './state.js';
 import { ChildPages, subagentsPath, views } from './subagents.js';
 import { renderAgentLinks } from './trace-render.js';
 
 const labels = { live: 'Live', ended: 'Ended' };
 const empty = { live: 'No live subagents', ended: 'No ended subagents' };
-// Each page as it was left, so Back returns to the same view, pages and place. An agent's page and
+// Each page as it was left, so Back returns to the same view, rows and place. An agent's page and
 // the pages scoped to its calls are kept apart.
 const screens = new Map();
 let screen = null;
@@ -14,9 +16,10 @@ let frame = null;
 /**
  * Opens the Subagents page of agent `id` in `container`, or with a `scope`, the page of the
  * subagents its call `scope.call` created, which names the call by its `name` and `summary` when
- * they are known. `app` gives the agent list `collection()`, which a reconnect replaces, a signal
- * that ends with it, `read(path, signal)`, the `scrollArea` and the `title` and `roleTitle` of
- * agents and roles. True when focus returned to the row of the subagent last opened from here.
+ * they are known. `app` gives the `deleted` agents, `read(path, signal)`, `removed()` for when
+ * Fleet reports subagents listed here deleted, `status(status)` for the page's subscription, the
+ * `scrollArea` and the `title` and `roleTitle` of agents and roles. True when focus returned to
+ * the row of the subagent last opened from here.
  */
 export function openSubagents(container, id, scope, app) {
   elements ??= build(container);
@@ -28,14 +31,14 @@ export function openSubagents(container, id, scope, app) {
     id,
     call,
     view: 'live',
-    loading: {},
-    failed: {},
-    slow: {},
+    goals: {},
     places: {},
   };
   screens.set(key, screen);
   describe(scope);
   screen.controller = new AbortController();
+  // Subagents changed unseen while the page was away.
+  reload(screen);
   // Reloading the page keeps its view. The view chosen last on this agent's page wins otherwise.
   screen.view = history.state?.subagentsView || screen.view;
   keepView();
@@ -43,12 +46,14 @@ export function openSubagents(container, id, scope, app) {
   return restore(screen.places[screen.view]);
 }
 
-/** Leaves the page, keeping its place for a return. */
+/** Leaves the page, keeping its place and the rows it listed for a return. */
 export function closeSubagents() {
   if (!screen) return;
   screen.places[screen.view] = place();
   screen.opened = null;
   screen.controller.abort();
+  screen.pages.trim();
+  for (const goal of Object.values(screen.goals)) goal.trim();
   cancelAnimationFrame(frame);
   frame = null;
   screen = null;
@@ -57,6 +62,17 @@ export function closeSubagents() {
 /** Forgets a deleted agent's pages. */
 export function forgetSubagents(id) {
   for (const [key, saved] of screens) if (saved.id === id) screens.delete(key);
+}
+
+/** A subagent's summary as a Subagents page last listed it. */
+export function subagentSummary(id) {
+  for (const saved of screens.values()) {
+    for (const pages of [saved.pages, ...Object.values(saved.goals)]) {
+      const agent = pages.agents.get(id);
+      if (agent) return agent;
+    }
+  }
+  return undefined;
 }
 
 /** Draws the open page again on the next frame, as summaries arrive. */
@@ -103,7 +119,7 @@ function build(container) {
     panel.failure.setAttribute('role', 'alert');
     const retry = node('button', '', 'Retry');
     retry.type = 'button';
-    retry.onclick = () => void load(view);
+    retry.onclick = () => retryView(view);
     panel.failure.append(node('span', '', 'Could not load subagents.'), retry);
     // Disabled only for assistive technology, so a key that pressed it keeps its focus.
     panel.more = node('button', 'load-more', 'Load more');
@@ -202,14 +218,13 @@ function restore(saved) {
 
 /**
  * Loads a view's next page, and the first of the next state when that one completes. After a
- * reconnect it reads on until it reaches as far as the view had.
+ * reload it reads on until it reaches as far as the view had.
  */
 async function load(view) {
   const current = screen;
   if (!current || current.loading[view]) return;
   const { app } = elements;
-  const collection = app.collection();
-  const pages = current.pages;
+  const { pages, reads } = current;
   current.loading[view] = true;
   current.failed[view] = false;
   const slow = setTimeout(() => {
@@ -217,39 +232,97 @@ async function load(view) {
     if (screen === current) render();
   }, 1000);
   if (screen === current) render();
-  // Before the list first connects there is no list to end with. Its first page replaces it.
-  const signal = AbortSignal.any([current.controller.signal, app.signal()].filter(Boolean));
-  const stale = () => signal.aborted || pages !== current.pages || collection !== app.collection();
+  const signal = AbortSignal.any([current.controller.signal, reads.signal]);
   try {
     let request;
     while ((request = pages.next(view))) {
       const page = await app.read(request.path, signal);
-      if (stale()) return;
-      collection.page(page.data);
-      pages.page(request.state, page.data);
-      if (page.data.next && (!current.reload || pages.reaches(current.reload, view))) break;
+      if (signal.aborted) return;
+      pages.page(request.state, page.data, page.revision);
+      follow(current);
+      const goal = current.goals[view];
+      if (page.data.next && (!goal || pages.reaches(goal, view))) break;
     }
   } catch {
-    if (!stale()) current.failed[view] = true;
+    if (!signal.aborted) current.failed[view] = true;
   } finally {
     clearTimeout(slow);
-    current.loading[view] = current.slow[view] = false;
+    // A reload has its own reads.
+    if (pages === current.pages) current.loading[view] = current.slow[view] = false;
     if (screen === current) render();
   }
 }
 
+/** A failed read is tried again, and a refused subscription starts the pages again. */
+function retryView(view) {
+  if (!screen) return;
+  if (!screen.stream?.refused) return void load(view);
+  reload(screen);
+  render();
+}
+
+/**
+ * Follows changes to the open page's subagents from the lowest revision its pages were read at,
+ * and from an earlier one when a page was read before it.
+ */
+function follow(current) {
+  const { app } = elements;
+  const { pages, stream } = current;
+  if (stream?.pages === pages && (stream.refused || compare(stream.from, pages.revision) <= 0))
+    return;
+  stream?.controller.abort();
+  const controller = new AbortController();
+  const next = { pages, from: pages.revision, controller, live: false };
+  current.stream = next;
+  void subscribe(pages.subscription(), {
+    after: pages.revision,
+    signal: AbortSignal.any([current.controller.signal, controller.signal]),
+    onStatus: (status) => {
+      if (controller.signal.aborted) return;
+      next.live ||= status === 'live';
+      app.status(status);
+    },
+    onEvent: (event) => {
+      if (event.type !== 'update') return;
+      const data = JSON.parse(event.data);
+      // An update without changes only moves past changes to other agents.
+      if (!data.agents?.length && !data.removed?.length) return;
+      if (pages.update(data, event.id).length) app.removed();
+      if (screen === current) refreshSubagents();
+    },
+    // Fleet can't resume from there, as when its store was replaced, so the pages are read again.
+    // One refused before it started would be refused again, so it waits for Retry.
+    onReset: () => {
+      if (controller.signal.aborted) return;
+      app.status(null);
+      if (next.live) reload(current);
+      else current.failed[current.view] = next.refused = true;
+      if (screen === current) render();
+    },
+  });
+}
+
+/**
+ * Starts the page's pages again. Each view is read as far as it went, while the rows it listed
+ * stay on screen, and a view that hasn't got that far again keeps its goal.
+ */
+function reload(current) {
+  const { pages, goals } = current;
+  for (const view of Object.keys(views))
+    if (pages?.started(view) && (!goals[view] || pages.reaches(goals[view], view)))
+      goals[view] = pages;
+  current.reads?.abort();
+  current.reads = new AbortController();
+  current.stream?.controller.abort();
+  current.stream = null;
+  current.pages = new ChildPages(current.id, current.call, elements.app.deleted);
+  current.loading = {};
+  current.failed = {};
+  current.slow = {};
+}
+
 function render() {
-  const { app, panels } = elements;
-  const collection = app.collection();
-  // A reconnect starts the agent list again without subagents. Their pages are read again as
-  // far as they went, while the rows on screen stay in place.
-  if (screen.collection?.deref() !== collection) {
-    if (screen.pages?.started('live') || screen.pages?.started('ended'))
-      screen.reload = screen.pages;
-    screen.collection = new WeakRef(collection);
-    screen.pages = new ChildPages(screen.id, screen.call);
-    screen.failed = {};
-  }
+  const { panels } = elements;
   for (const [view, panel] of Object.entries(panels)) {
     const selected = view === screen.view;
     panel.hidden = !selected;
@@ -264,14 +337,16 @@ function render() {
     panel.screen = screen.key;
     panel.list.replaceChildren();
   }
-  const rows = pages.rows(view, collection.agents.values());
   const next = pages.next(view);
   const loading = !!screen.loading[view];
   const failed = !!screen.failed[view];
-  const reloading = !!screen.reload && !pages.reaches(screen.reload, view);
+  if (screen.goals[view] && pages.reaches(screen.goals[view], view)) delete screen.goals[view];
+  const goal = screen.goals[view];
+  // While the pages are read again, the rows they listed stay as they were.
+  const rows = (goal || pages).rows(view);
   // Nothing to show yet, or every row loaded has moved on: read further.
-  if (!loading && !failed && next && (reloading || !rows.length)) return void load(view);
-  if (!(reloading && loading)) draw(panel, rows);
+  if (!loading && !failed && next && (goal || !rows.length)) return void load(view);
+  draw(panel, rows);
   const listed = panel.list.childElementCount > 0;
   panel.list.hidden = !listed;
   panel.list.setAttribute('aria-busy', String(loading));

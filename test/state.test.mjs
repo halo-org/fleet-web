@@ -326,7 +326,7 @@ test('child summaries stay out of every sidebar section and pins', () => {
     child(String(i + 2), '1', '10', state),
   );
   list.page({ agents: [summary('1')] });
-  list.update({ agents: children }, '10');
+  list.update({ agents: children });
 
   assert.deepEqual(list.pinned(), []);
   assert.deepEqual(
@@ -334,73 +334,67 @@ test('child summaries stay out of every sidebar section and pins', () => {
     ['7'],
   );
   for (const inbox of ['busy', 'snoozed', 'settled']) assert.deepEqual(list.section(inbox), []);
-  assert.deepEqual(list.children('1'), children);
-  assert.deepEqual(list.children('7'), []);
 });
 
-test('child pages cannot replace newer collection updates or resurrect removed children', () => {
+test('the root list keeps every root update, and one without changes changes nothing', () => {
   const list = new AgentList();
-  const idle = child('7', '1');
-  const current = { ...child('7', '1', '12', 'working'), title: 'Working' };
-  list.update({ agents: [current] }, '12');
-  list.page({ agents: [idle] });
-  assert.deepEqual(list.children('1'), [current]);
+  list.page({ agents: [summary('1')] });
+  assert.deepEqual(list.update({}), []);
+  assert.deepEqual(list.section('pending'), [summary('1')]);
 
-  list.update({ removed: [idle.id] }, '13');
-  list.page({ agents: [current] });
-  assert.deepEqual(list.children('1'), []);
-});
-
-test('child lists include only direct children and order large IDs without loss of precision', () => {
-  const list = new AgentList();
-  const small = '340282366920938463463374607431768211454';
-  const large = '340282366920938463463374607431768211455';
-  list.page({
-    agents: [child(large, '1', '1'), child('3', large, '1'), child(small, '1', '1')],
-  });
-  assert.deepEqual(
-    list.children('1').map((agent) => agent.id),
-    [small, large],
-  );
-  assert.deepEqual(
-    list.children(large).map((agent) => agent.id),
-    ['3'],
-  );
+  list.update({ agents: [summary('2', 'busy')] });
+  assert.deepEqual(list.section('busy'), [summary('2', 'busy')]);
+  assert.deepEqual(list.update({ removed: ['7'] }), ['7']);
+  assert.deepEqual(list.agents.values(), []);
 });
 
 test('a deleted agent and its subagents stay gone after stale pages and updates', () => {
   const list = new AgentList();
-  const subagent = child('9', '7');
-  const grandchild = child('10', '9');
-  list.page({ agents: [summary('8'), subagent, grandchild, { ...summary('8'), id: '11' }] });
+  list.link('9', '7');
+  list.link('10', '9');
+  list.page({ agents: [summary('8'), { ...summary('8'), id: '11' }] });
 
   assert.deepEqual(list.delete('7'), ['7', '9', '10']);
   assert.deepEqual(list.delete('7'), []);
-  list.page({ agents: [summary('8'), subagent] });
-  list.update({ agents: [summary('12', 'busy')] }, '12');
+  list.page({ agents: [summary('8')] });
+  list.update({ agents: [summary('12', 'busy')] });
   assert.deepEqual(
     list.agents.values().map((agent) => agent.id),
     ['11'],
   );
 
   // The collection reports the deletion later, and only what it hadn't reported counts as new.
-  assert.deepEqual(list.update({ removed: ['7', '9', '10', '11'] }, '13'), ['11']);
+  assert.deepEqual(list.update({ removed: ['7', '11'] }), ['11']);
   assert.deepEqual(list.agents.values(), []);
 
-  const reloaded = new AgentList(list.deleted);
+  const reloaded = new AgentList(list.deleted, list.parents);
   reloaded.page({ agents: [summary('8'), { ...summary('8'), id: '11' }] });
   assert.deepEqual(reloaded.agents.values(), []);
 });
 
-test('late subagent summaries under a deleted parent stay gone', () => {
+test('a root’s removal reaches the subagents known below it, at any depth', () => {
   const list = new AgentList();
-  list.page({ agents: [summary('8')] });
-  list.delete('7');
-  list.update({ agents: [child('8', '7', '9')] }, '9');
-  list.page({ agents: [child('10', '8', '9')] });
+  const root = (id) => ({ ...summary('1'), id, position: `pending:10:${id}` });
+  list.page({ agents: [root('1'), root('5')] });
+  // An open subagent two levels down, the page it was opened from, and one of another root.
+  list.link('3', '2');
+  list.link('2', '1');
+  list.link('6', '5');
+  assert.equal(list.root('3'), '1');
+  assert.equal(list.root('1'), '1');
+  // A subagent whose parent hasn't been read yet has no known root.
+  list.link('9', '8');
+  assert.equal(list.root('9'), null);
 
-  assert.deepEqual(list.agents.values(), []);
-  assert.deepEqual([...list.deleted], ['7', '8', '10']);
+  // Fleet reports the root alone.
+  assert.deepEqual(list.update({ removed: ['1'] }), ['1', '2', '3']);
+  assert.deepEqual([...list.deleted], ['1', '2', '3']);
+  assert.equal(list.root('6'), '5');
+  assert.deepEqual(list.delete('2'), []);
+
+  // A parent learned only after its tree's deletion takes the subagent with it.
+  assert.deepEqual(list.link('4', '3'), ['4']);
+  assert.equal(list.deleted.has('4'), true);
 });
 
 const delegate = (id) => ({ type: 'tool_call', id, tool: 'delegate', is_async: true, input: {} });

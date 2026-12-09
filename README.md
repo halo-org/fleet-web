@@ -71,7 +71,7 @@ When a service asks for more access than its sign-in granted, the connection say
 - Messages sent while the agent works steer the current turn. While the agent works, a clock button beside send queues the message for the next turn instead. Alt Enter, holding the send button or right-clicking it do the same. Steering messages appear in the conversation right away. Queued messages stack as single lines above the composer until their turn starts. The send button becomes interrupt while a turn or synchronous tool call is running and the composer is empty. Interrupting stops the turn and leaves async tool calls running.
 - Live replies, resumable state updates, and older history loading.
 - Async tool calls can outlive their turn. Once the turn ends, chat shows only a quiet “Running in background” line while they run. Trace lists them at its end, including calls older than the loaded history, with arguments, how many subagents each has created, and a link to the original call. Calls leave the list when Fleet reports them resolved. **Stop background work** at the end of the status menu interrupts them along with any running turn. Choosing what an interrupt stops requires Fleet #33.
-- Stalled agents. Fleet stalls an agent on errors that retrying cannot fix, such as a role naming a missing tool. Chat and Trace then show a quiet notice in place of the working indicator, with the agent's own reason, or a stalled subagent's reason found by listing children along stalled branches only. **Retry** resumes the agent and everything stalled below it. The notice stays in place while Fleet retries. If the agent stalls again, it offers Retry once more. For the agent's own stall, it leaves once the conversation moves on, with a new event or newly streamed output, or once no work remains. Fleet reports no such progress for subagents, so a subagent's notice leaves when Fleet reports the stall cleared, and returns if it stalls again. Sending the agent a message or stopping it also clears its own stall. The Subagents page shows stalled subagents with their reason, and **Waiting until 14:05** in place of **Stalled** for one with a deadline, followed by the count of stalled agents below it.
+- Stalled agents. Fleet stalls an agent on errors that retrying cannot fix, such as a role naming a missing tool. Chat and Trace then show a quiet notice in place of the working indicator, with the agent's own reason, or a stalled subagent's reason found by listing children along stalled branches only. **Retry** resumes the agent and everything stalled below it. The notice stays in place while Fleet retries. If the agent stalls again, it offers Retry once more. For the agent's own stall, it leaves once the conversation moves on, with a new event or newly streamed output, or once no work remains. Fleet reports no such progress for subagents, so a subagent's notice leaves when Fleet reports the stall cleared, and returns if it stalls again. The subagent is looked for again whenever the agent's activity changes, and read again every minute while the notice names it, since its reason or deadline can change without changing anything above it. Sending the agent a message or stopping it also clears its own stall. The Subagents page shows stalled subagents with their reason, and **Waiting until 14:05** in place of **Stalled** for one with a deadline, followed by the count of stalled agents below it.
 - Stalls with a deadline. When a provider says when retrying can work, Fleet stalls the agent until then and resumes it by itself. The notice then reads “This agent is waiting until 14:05.” in the device's locale and time zone, with the day when it is not today, and without the red dot. Its reason names what is unavailable until then, since Fleet gives no cause. **Retry now** resumes it early. A lone stalled subagent with a deadline reads the same way. With several stalled subagents the notice stays as it is and the found subagent's reason carries its time, since Fleet only counts the others.
 - In the sidebar, an agent that is stalled without a deadline or has a stalled subagent shows a red dot and **Stalled** in place of its role. An agent whose only stall is its own with a deadline keeps its place and its dot, shows **Waiting until 14:05** in place of its role and is not counted. Fleet does not say whether stalled subagents have deadlines, so those always mark their root. Pinned agents keep their place. Others lead the ready agents from whichever section they are in, newest first, and return to it once the stall clears. The open agent keeps its mark while its notice stays through a retry. While the sidebar is hidden, its button shows a red dot and names the count while any agent is marked. Settled agents load on demand, so one that stalled before the page loaded shows once **Settled** is opened.
 - Quiet connection status. A working connection shows nothing, and neither do interruptions shorter than 4 seconds. Longer ones show a small “Reconnecting…” pill below the header, which becomes “Can’t reach Fleet” with Retry after 15 seconds, or “You’re offline” when the device has no network. On small screens the pill moves into the drawer while it is open, below its header. Errors that need you, such as a conversation that fails to load, show at once. Slow loads show “Loading…” after a second.
@@ -105,18 +105,26 @@ call, loading earlier history until the call is found; navigation restores expan
 history and the reading position while reloading the conversation data. The count of a finished
 call arrives with its history. The same navigation works at every depth, without stacking panels or
 embedding transcripts inside tool details. Subagents have no cards or counters in normal chat,
-and never appear in sidebar sections or pins, including when they arrive through live updates.
+and never appear in sidebar sections or pins.
 
 Subagents are found by the host's `parent: { agent, call }` metadata, not tool names. They require
 Fleet's subagent APIs from Fleet #12: parent metadata on agent details and collection summaries,
-`GET /agents?parent=`, and child summaries in the collection subscription. Children's states and
-the Subagents page require Fleet #82: `state` on child summaries, and `state` and backward paging
-on `GET /agents?parent=`. Counts and the page for one call require Fleet #84: `subagents` on tool
-calls and on model responses in event pages, and `call` on `GET /agents?parent=`. Each call keeps
-the count read at the highest revision, from a tool calls read, an events page or a subscription
-update, so an older read cannot lower it, and the count stays once the call resolves. Without
-Fleet #84, Trace shows no counts. The Subagents page reads its own pages, by state, and merges them
-into the agent list's summaries by version, so older pages cannot undo newer updates or deletions.
+and `GET /agents?parent=`. Children's states and the Subagents page require Fleet #82: `state` on
+child summaries, and `state` and backward paging on `GET /agents?parent=`. Counts and the page for
+one call require Fleet #84: `subagents` on tool calls and on model responses in event pages, and
+`call` on `GET /agents?parent=`. Each call keeps the count read at the highest revision, from a
+tool calls read, an events page or a subscription update, so an older read cannot lower it, and
+the count stays once the call resolves. Without Fleet #84, Trace shows no counts.
+
+Subagents reach a browser only while it shows them, which requires Fleet #89: the collection
+subscription reports root agents only, and `GET /agents/subscription?parent=` reports one agent's
+children, or with `&call=` one call's. The Subagents page reads its own pages, by state, and
+subscribes to the agents it lists from the lowest `Read-Revision` of those reads, until it is left.
+It merges both by version, so older pages cannot undo newer updates or deletions. An update without
+changes only moves the subscription on. Back to the page, or a subscription Fleet cannot resume,
+reads its pages again as far as they went while the rows on screen stay. A page that is left keeps
+only the rows it listed, for Back. Whether an agent has subagents comes from one read when it opens
+and the counts of its calls, which a call updates as it creates them.
 
 Stalled agents require Fleet #38: `stalled` and `stalled_descendants` on agent activity and
 collection summaries, and `POST /agents/{id}/resumes`. Reasons are described in
@@ -151,15 +159,15 @@ The server versions the shell from its file contents, including the Markdown lib
 - `server.mjs`: static files and streaming API proxy.
 - `public/api.js`: HTTP requests, idempotent writes, and reconnecting SSE.
 - `public/connectivity.js`: when a connection problem is worth showing, and what to say.
-- `public/state.js`: revision-aware resource merging, subagent counts by call, and previews.
+- `public/state.js`: revision-aware resource merging, root agents and the parents of subagents kept here, subagent counts by call, and previews.
 - `public/titles.js`: title selection and version-checked edits with safe retries.
 - `public/render.js`: DOM rendering and sanitized Markdown.
 - `public/trace.js`: activity rows derived from events, pending tools, and previews.
 - `public/trace-render.js`: keyed trace rows and expandable inline details.
 - `public/background.js`: Trace's list of running async calls.
 - `public/stalled.js`: stalled agents' wording, the search for a stalled subagent, and resuming.
-- `public/subagents.js`: subagents' states and wording, the Subagents page's address with its optional call, and its pages by state.
-- `public/subagent-view.js`: the Subagents page, its views, the call it is scoped to, loading and rows that keep their place.
+- `public/subagents.js`: subagents' states and wording, the Subagents page's address with its optional call, and its pages by state with their summaries.
+- `public/subagent-view.js`: the Subagents page, its views, the call it is scoped to, loading, its subscription and rows that keep their place.
 - `public/deletion.js`: deleting an agent, its retries and its confirmation text.
 - `public/app.js`: navigation, subscriptions, and interactions.
 - `public/scroll.js`: where a following conversation scrolls as content arrives, and where a glide is at each moment.
@@ -193,7 +201,7 @@ The server versions the shell from its file contents, including the Markdown lib
 
 Theme colors, surfaces, shadows, and safe-area insets are defined in `public/styles.css`. Surfaces and dividers extend to the viewport edges; safe-area padding belongs to their content, not the page. The docked sidebar owns the left inset, while the main content uses it when the sidebar is a drawer. Dialogs fit inside the safe area on larger screens. On phones they are sheets that extend to the edges and pad their contents. Shared durations and easings are `--quick`, `--sheet`, `--ease-out` and `--ease-drawer`. Menus and dialogs close with CSS transitions out of the top layer, which browsers without `transition-behavior` skip. Matching light and dark browser colors are declared in `public/index.html`. The manifest uses charcoal for launch screens and system bars that do not follow the page theme. Installed Android apps may retain old manifest colors until Chrome updates their WebAPK, independently of the service worker update.
 
-The collection subscription stays open. Selecting an agent adds a state subscription and a preview subscription, for a maximum of three. Navigation aborts the old subscriptions. Snapshots carry read revisions; updates older than those snapshots cannot restore stale resources. History pages merge by event cursor without losing newer edits. Preview text never enters the durable event cache.
+The root agents' subscription stays open. Selecting an agent adds a state subscription and a preview subscription, for a maximum of three. The Subagents page adds one for the subagents it lists instead. Navigation aborts the old subscriptions. Snapshots carry read revisions; updates older than those snapshots cannot restore stale resources. History pages merge by event cursor without losing newer edits. Preview text never enters the durable event cache.
 
 Writes reuse their IDs and idempotency keys when retried. An uncertain send is retained across reloads so retrying cannot create a duplicate message.
 
@@ -201,7 +209,7 @@ The role view requires a backend with `GET /roles/{name}`. Editing requires `PUT
 
 Notifications require a backend with `GET /notifications` and `PUT` and `DELETE /notifications/devices/{id}`, as described in Fleet's README. The switch reports an error if they are missing. Backends that send the earlier `turn_completed` messages get a general notification.
 
-Deleting requires `DELETE /agents/{id}` from Fleet 362ee2e. Fleet reports deleted agents in the collection subscription's `removed` and never reuses their IDs, so the UI keeps them out even if an older page or update arrives later. The open agent's subscription ends, and a reconnect that finds it gone leaves the view.
+Deleting requires `DELETE /agents/{id}` from Fleet 362ee2e. Fleet reports a deleted root in the collection subscription's `removed`, and its subagents in their parents' subscriptions, and never reuses their IDs, so the UI keeps them out even if an older page or update arrives later. The browser keeps the parents of the subagents it remembers something of, such as an open conversation or a Subagents page, reading those it doesn't know, so they go with their root. The open agent's subscription ends, and a reconnect that finds it gone leaves the view.
 
 Title editing requires a backend with `title` and `metadata_version` on agent details and collection summaries. `PUT /agents/{id}/title` accepts `{"title":"New title"}` or `{"title":null}`, with `Idempotency-Key` and `If-Match: "<metadata_version>"`, and returns 204. This version is independent of the collection summary's `version` and the snapshot's `Read-Revision`; normal agent activity does not conflict with title edits. The UI chooses the newest title across the detail and collection streams using `metadata_version`.
 
@@ -228,7 +236,7 @@ npm test
 
 `nix flake check` runs both and builds the package and container image.
 
-Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, subagents' states, counts by call and the Subagents page's pages, views and scope to one call, stall reasons, deadlines and resumes, which agents the sidebar marks stalled, agent deletion and its retries, sign-in choices and OAuth attempts, provider grouping, status and page addresses, provider access wording, grants and management requests, skill addresses, frontmatter, archives and writes, usage periods across daylight saving changes, bars, series, colors and number formats, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
+Tests use Node's built-in test runner. They cover stream framing, revision merges, preview replacement, title conflicts and clearing, idempotent retries, trace projection (tool/result pairing, partial history, async calls, provider tools, and streaming transitions), running async calls, subagents' states, counts by call and the Subagents page's pages, views, subscription and scope to one call, stall reasons, deadlines, the search for a stalled subagent and resumes, which agents the sidebar marks stalled, agent deletion and its retries, sign-in choices and OAuth attempts, provider grouping, status and page addresses, provider access wording, grants and management requests, skill addresses, frontmatter, archives and writes, usage periods across daylight saving changes, bars, series, colors and number formats, and notification state and device labels. `npm run dev` restarts the server when its files change; close all Fleet tabs and app windows after the worker has downloaded an update, then reopen to use it. Chrome DevTools also offers **Update on reload** under Application → Service Workers for development.
 
 ## Package
 

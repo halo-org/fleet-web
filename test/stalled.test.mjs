@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   Resume,
+  StalledSearch,
   deadlineTime,
   findStalled,
   needsAttention,
@@ -259,31 +260,105 @@ test('Trace shows a waiting subagent’s deadline in place of Stalled', () => {
   assert.equal(needsAttention({ stalled: null, stalled_descendants: 0 }), false);
 });
 
+// Fleet's scan of an agent's children, a page at a time.
+function stalledScan(tree, paths = []) {
+  return async (path) => {
+    paths.push(path);
+    const { searchParams } = new URL(path, 'http://fleet');
+    const agents = tree[searchParams.get('parent')] || [];
+    const from = Number(searchParams.get('from') || 0);
+    const next = from + 1 < agents.length ? String(from + 1) : null;
+    return { agents: agents.slice(from, from + 1), next };
+  };
+}
+
 test('descends only into branches that report stalled agents', async () => {
   const tree = {
-    1: [
-      { id: '2', stalled: null, stalled_descendants: 0 },
-      { id: '3', stalled: null, stalled_descendants: 1 },
-    ],
+    1: [{ id: '3', stalled: null, stalled_descendants: 1 }],
     3: [{ id: '4', stalled: null, stalled_descendants: 1 }],
     4: [
-      { id: '5', stalled: null, stalled_descendants: 0 },
-      { id: '6', stalled: toolNotFound, stalled_descendants: 0 },
+      { id: '7', stalled: null, stalled_descendants: 2 },
+      { id: '10', stalled: toolNotFound, stalled_descendants: 0 },
+      { id: '9', stalled: toolNotFound, stalled_descendants: 0 },
     ],
   };
-  const visited = [];
-  const children = async (id) => {
-    visited.push(id);
-    return tree[id] || [];
-  };
-  assert.equal((await findStalled('1', children)).id, '6');
-  assert.deepEqual(visited, ['1', '3', '4']);
+  const paths = [];
+  // Of the nearest, the one with the lowest ID is named, whatever order Fleet scans them in.
+  assert.equal((await findStalled('1', stalledScan(tree, paths))).id, '9');
+  assert.deepEqual(paths, [
+    '/agents?parent=1&limit=100',
+    '/agents?parent=3&limit=100',
+    '/agents?parent=4&limit=100',
+    '/agents?parent=4&limit=100&from=1',
+    '/agents?parent=4&limit=100&from=2',
+  ]);
 });
 
 test('a descent that races with a cleared stall finds nothing', async () => {
-  const children = async (id) =>
-    id === '1' ? [{ id: '2', stalled: null, stalled_descendants: 0 }] : [];
-  assert.equal(await findStalled('1', children), null);
+  const tree = { 1: [{ id: '2', stalled: null, stalled_descendants: 0 }] };
+  assert.equal(await findStalled('1', stalledScan(tree)), null);
+});
+
+test('the notice’s subagent is searched for again whenever the activity changes', async () => {
+  const tree = { 1: [{ id: '2', stalled: toolNotFound, stalled_descendants: 0 }] };
+  const paths = [];
+  const scan = stalledScan(tree, paths);
+  let changes = 0;
+  const search = new StalledSearch('1', scan, () => (changes += 1));
+  const below = (count) => ({ stalled: null, stalled_until: null, stalled_descendants: count });
+
+  // Nothing is read until something below is stalled.
+  assert.equal(search.agent(below(0), '5'), null);
+  assert.deepEqual(paths, []);
+  assert.equal(search.agent(below(1), '6'), null);
+  await new Promise(setImmediate);
+  assert.equal(changes, 1);
+  assert.equal(search.agent(below(1), '6').id, '2');
+  assert.equal(paths.length, 1);
+
+  // Another subagent stalls in its place. The count is the same, but the activity changed.
+  const gone = { kind: 'role_not_found', role: 'gone' };
+  tree[1] = [{ id: '3', stalled: gone, stalled_descendants: 0 }];
+  assert.equal(search.agent(below(1), '8').id, '2');
+  await new Promise(setImmediate);
+  assert.equal(search.agent(below(1), '8').id, '3');
+
+  // A lower count can be that subagent recovering, so the notice is general until the search ends.
+  tree[1].push({ id: '4', stalled: toolNotFound, stalled_descendants: 0 });
+  search.agent(below(2), '9');
+  await new Promise(setImmediate);
+  tree[1].shift();
+  assert.equal(search.agent(below(1), '10'), null);
+  await new Promise(setImmediate);
+  assert.equal(search.agent(below(1), '10').id, '4');
+
+  // Once nothing below is stalled the notice names none, and it searches again when one stalls.
+  assert.equal(search.agent(below(0), '11'), null);
+  assert.equal(paths.length, 5);
+  assert.equal(search.agent(below(1), '12'), null);
+  await new Promise(setImmediate);
+  assert.equal(paths.length, 6);
+  assert.equal(search.agent(below(1), '12').id, '4');
+});
+
+test('the subagent a notice names is read again, as its stall can change alone', async () => {
+  const waiting = { kind: 'model_error', model: 'm' };
+  const tree = { 1: [{ id: '2', stalled: waiting, stalled_until: 1000, stalled_descendants: 0 }] };
+  const scan = stalledScan(tree);
+  const reads = [];
+  const read = async (path) => {
+    if (!path.endsWith('/activity')) return scan(path);
+    reads.push(path);
+    return { turn: 'active', stalled: waiting, stalled_until: 2000, stalled_descendants: 0 };
+  };
+  const search = new StalledSearch('1', read, () => {});
+  const activity = { stalled: null, stalled_until: null, stalled_descendants: 1 };
+  search.agent(activity, '6');
+  await new Promise(setImmediate);
+  assert.equal(search.agent(activity, '6').stalled_until, 1000);
+  await search.reread();
+  assert.deepEqual(reads, ['/agents/2/activity']);
+  assert.equal(search.agent(activity, '6').stalled_until, 2000);
 });
 
 const agent = (id, version, changes = {}) => ({

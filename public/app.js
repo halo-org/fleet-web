@@ -1,7 +1,7 @@
 import { Attachments } from './attachments.js';
 import {
   Resume,
-  findStalled,
+  StalledSearch,
   isStalled,
   needsAttention,
   stallNotice,
@@ -25,6 +25,7 @@ import {
   forgetSubagents,
   openSubagents,
   refreshSubagents,
+  subagentSummary,
 } from './subagent-view.js';
 import { hasSubagents, subagentsRoute } from './subagents.js';
 import { listSkills, skillRoute } from './skills.js';
@@ -91,8 +92,7 @@ let focused = null;
 const bookmarks = new Map();
 // Subagents left through the header's Subagents link, which takes focus again on their return.
 const leftForSubagents = new Set();
-// Agents known outside the agent list. It holds a subagent only once its parent's children are
-// listed, and starts again without them after a reconnect.
+// Agents known outside the agent list, such as the open subagent's parent once it has been read.
 const agentsKnown = new Map();
 let roleView = null;
 let providerPage = null;
@@ -170,7 +170,12 @@ function title(agent) {
   return agentTitle(metadata, roleTitle(metadata.role));
 }
 function isSubagent() {
-  return !!(focused?.log.metadata?.parent || list.agents.get(focused?.id)?.parent);
+  return !!(focused?.log.metadata?.parent || (focused && list.parent(focused.id)));
+}
+
+/** An agent's summary: a root's from the agent list, or a subagent's as its page listed it. */
+function summaryOf(id) {
+  return list.agents.get(id) || subagentSummary(id);
 }
 
 function draftKey() {
@@ -373,23 +378,17 @@ function renderViewStatus(container, status, stage) {
 }
 
 function updateConnection() {
-  connectivity.set(listStatus === 'live' && (!focused?.ready || focused.status === 'live'));
+  connectivity.set(
+    listStatus === 'live' &&
+      (!focused?.ready || focused.status === 'live') &&
+      (!subagentsPage?.status || subagentsPage.status === 'live'),
+  );
   renderStatus();
 }
 
 /** The root agent of the open view, once its chain of parents is known. */
 function focusedRoot() {
-  if (focused.root) return focused.root;
-  let id = focused.id;
-  let parent = focused.log.metadata?.parent || list.agents.get(id)?.parent;
-  const seen = new Set([id]);
-  while (parent) {
-    id = parent.agent;
-    if (seen.has(id) || !list.agents.get(id)) return null;
-    seen.add(id);
-    parent = list.agents.get(id).parent;
-  }
-  return (focused.root = id);
+  return (focused.root ||= list.root(focused.id));
 }
 
 /**
@@ -463,12 +462,7 @@ function canOpenMenu() {
  */
 function listsSubagents() {
   if (!focused) return false;
-  focused.subagentsFound = hasSubagents(
-    focused.id,
-    focused.subagentsFound,
-    list.agents.values(),
-    focused.log.subagents,
-  );
+  focused.subagentsFound = hasSubagents(focused.subagentsFound, focused.log.subagents);
   return focused.subagentsFound;
 }
 
@@ -541,7 +535,7 @@ function renderRoleLink(link, role) {
 }
 
 function renderHeader() {
-  const summary = focused && list.agents.get(focused.id);
+  const summary = focused && summaryOf(focused.id);
   const known = !!focused?.log.metadata;
   const parent = focused?.log.metadata?.parent || summary?.parent;
   // The Subagents page sits below its agent as a subagent does below its parent.
@@ -558,9 +552,7 @@ function renderHeader() {
     $('header-parent').setAttribute('aria-label', `Back to ${name}'s trace`);
   } else if (subagentsPage) {
     const { id, call } = subagentsPage;
-    const name = title(
-      newestMetadata(list.agents.get(id), agentsKnown.get(id)) || { id, role: 'Agent' },
-    );
+    const name = title(newestMetadata(summaryOf(id), agentsKnown.get(id)) || { id, role: 'Agent' });
     // A page of one call's subagents leads back to that call.
     $('header-parent').href =
       call === null ? `#agent/${id}` : `#agent/${id}?call=${encodeURIComponent(call)}`;
@@ -981,7 +973,7 @@ async function connectList(resume = true) {
   try {
     const first = await read('/agents?inbox=unsettled&direction=backward&limit=100', controller);
     if (controller.signal.aborted) return;
-    list = new AgentList(list.deleted);
+    list = new AgentList(list.deleted, list.parents);
     listComplete = false;
     settledLoaded = false;
     settledNext = undefined;
@@ -989,7 +981,7 @@ async function connectList(resume = true) {
     // The new list may have missed what the old one learned, including a deletion.
     if (focused && !focused.subagentsFound) void findSubagents(focused);
     if (subagentsPage) readSubagentsAgent(subagentsPage);
-    refreshSubagents();
+    // The root's summary says whether a notice that only waits marks it.
     if (isStalled(focused?.log.activity)) scheduleRender(false);
     renderSidebar();
     if (!resume || !listRevision) listRevision = first.revision;
@@ -1005,10 +997,12 @@ async function connectList(resume = true) {
       onEvent: (event) => {
         if (event.type !== 'update') return;
         listRevision = event.id;
-        agentsRemoved(list.update(JSON.parse(event.data), event.id), true);
+        const data = JSON.parse(event.data);
+        // An update without changes only moves past changes to subagents.
+        if (!data.agents?.length && !data.removed?.length) return;
+        agentsRemoved(list.update(data), true);
         renderSidebar();
-        refreshSubagents();
-        // A stalled subagent's summary carries the reason the notice gives.
+        // The root's summary says whether a notice that only waits marks it.
         if (isStalled(focused?.log.activity)) scheduleRender(false);
       },
       onReset: () => connectList(false),
@@ -1040,7 +1034,7 @@ async function connectList(resume = true) {
 }
 
 /**
- * The open subagent's parent as last known. The list keeps its summary current. Without one,
+ * The open subagent's parent as last known. The list keeps a root's summary current. Without one,
  * the parent is read once for each view and list, since its title may have changed unseen.
  */
 function parentAgent(view, id) {
@@ -1049,96 +1043,74 @@ function parentAgent(view, id) {
     view.parentList = list;
     void readParent(view, id);
   }
-  const agent = newestMetadata(summary, agentsKnown.get(id));
+  const agent = newestMetadata(summary || subagentSummary(id), agentsKnown.get(id));
   if (agent) agentsKnown.set(id, agent);
   return agent;
 }
 
 async function readParent(view, id) {
+  let data;
   try {
-    const { data } = await read(`/agents/${id}`, view.controller);
-    agentsKnown.set(id, newestMetadata(agentsKnown.get(id), data));
-    if (focused === view) renderHeader();
-  } catch {
-    // Without it, the link names the parent by its ID.
+    ({ data } = await read(`/agents/${id}`, view.controller));
+  } catch (error) {
+    // A subagent is only deleted with its root. Otherwise the link names the parent by its ID.
+    if (error.status === 404) agentsRemoved(deleteTree(id), true);
+    return;
+  }
+  agentsKnown.set(id, newestMetadata(agentsKnown.get(id), data));
+  agentsRemoved(list.link(id, data.parent?.agent), true);
+  if (focused === view) renderHeader();
+  void readAncestors(data.parent?.agent);
+}
+
+/**
+ * Reads the ancestors from `id` up to the root that aren't known here, even once the reader has
+ * moved on. Fleet reports a tree's deletion by its root, which then reaches the subagents this
+ * browser keeps something of.
+ */
+async function readAncestors(id) {
+  const seen = new Set();
+  while (id && !seen.has(id) && !list.deleted.has(id)) {
+    seen.add(id);
+    if (list.parent(id) === undefined) {
+      try {
+        const { data } = await request(`/agents/${id}`, { signal: AbortSignal.timeout(15_000) });
+        agentsKnown.set(id, newestMetadata(agentsKnown.get(id), data));
+        agentsRemoved(list.link(id, data.parent?.agent), true);
+      } catch (error) {
+        if (error.status === 404) agentsRemoved(deleteTree(id), true);
+        return;
+      }
+    }
+    id = list.parent(id);
   }
 }
 
-/** Whether the agent has a subagent, so that its menu or header leads to them. */
+/**
+ * Whether the agent has a subagent, so that its menu or header leads to them. Later ones are
+ * counted by the calls that create them.
+ */
 async function findSubagents(view) {
-  const collection = list;
   try {
     const { data } = await read(`/agents?parent=${view.id}&limit=1`, view.controller);
-    if (collection === list) list.page(data);
     view.subagentsFound ||= data.agents.length > 0;
     if (focused === view) renderHeader();
   } catch {
-    // The way to them shows once one arrives in the collection.
+    // The way to them shows once a call counts one.
   }
-}
-
-/** Merges every page of an agent's children. False when the collection was replaced. */
-async function readChildren(parent, collection, signal) {
-  let next;
-  do {
-    const page = await read(
-      `/agents?parent=${parent}&limit=100${next ? `&from=${encodeURIComponent(next)}` : ''}`,
-      { signal },
-    );
-    if (signal.aborted || collection !== list) return false;
-    collection.page(page.data);
-    next = page.data.next;
-    scheduleRender(false);
-  } while (next);
-  return true;
 }
 
 /** A stalled agent below the view's agent, once found for its current activity. */
 function stalledDescendant(view) {
-  const activity = view.log.activity;
-  const search = view.stallSearch;
-  if (activity.stalled || !(activity.stalled_descendants > 0)) {
-    search?.controller.abort();
-    view.stallSearch = null;
-    return null;
-  }
-  if (search?.revision !== view.log.activityRevision || search.collection !== list) {
-    search?.controller.abort();
-    searchStalled(view);
-  }
-  // While searching, an agent found earlier keeps its place if Fleet still reports it stalled.
-  // Otherwise a new stall starts general rather than naming an agent that may have recovered.
-  const id = view.stallSearch?.found === undefined ? view.stalledFound : view.stallSearch.found;
-  const found = id && list.agents.get(id);
-  return found?.stalled ? found : null;
-}
-
-/** Descends through stalled branches. A failure or a race with a cleared stall finds nothing. */
-function searchStalled(view) {
-  if (!listController) return;
-  const collection = list;
-  const controller = new AbortController();
-  const search = { revision: view.log.activityRevision, collection, controller, found: undefined };
-  view.stallSearch = search;
-  const signal = AbortSignal.any([
-    view.controller.signal,
-    listController.signal,
-    controller.signal,
-  ]);
-  void findStalled(view.id, async (parent) => {
-    if (!(await readChildren(parent, collection, signal))) throw new Error('Search replaced');
-    return collection.children(parent);
-  })
-    .then((found) => {
-      search.found = view.stalledFound = found?.id ?? null;
-    })
-    .catch(() => {
-      // The notice keeps its general line.
-      search.found = null;
-    })
-    .finally(() => {
-      if (!signal.aborted) scheduleRender(false);
-    });
+  view.stalls ??= new StalledSearch(
+    view.id,
+    async (path, signal) =>
+      (await read(path, { signal: AbortSignal.any([view.controller.signal, signal]) })).data,
+    () => {
+      if (focused === view) scheduleRender(false);
+    },
+  );
+  return view.stalls.agent(view.log.activity, view.log.activityRevision);
 }
 
 /** What a retry needs from the view's current state. */
@@ -1310,6 +1282,13 @@ async function openAgent(id, call, fromSubagents = false) {
   renderSidebar();
   updateConnection();
   if (list.deleted.has(id)) return showError('This agent was deleted.');
+  // A subagent opened from its page is known to be one before its details arrive.
+  const listed = summaryOf(id);
+  if (listed?.parent) {
+    const removed = list.link(id, listed.parent.agent);
+    removed.forEach(forgetAgent);
+    if (removed.length) return showError('This agent was deleted.');
+  }
   void findSubagents(view);
   try {
     const base = `/agents/${id}`;
@@ -1324,6 +1303,8 @@ async function openAgent(id, call, fromSubagents = false) {
     const log = view.log;
     log.metadata = agent.data;
     log.metadataRevision = agent.revision;
+    agentsRemoved(list.link(id, agent.data.parent?.agent), true);
+    if (controller.signal.aborted) return;
     log.eventPage(events.data, events.revision);
     log.messages.snapshot(messages.data, messages.revision);
     log.activity = activity.data;
@@ -1381,7 +1362,7 @@ async function openAgent(id, call, fromSubagents = false) {
       onReset: (status) => {
         if (controller.signal.aborted) return;
         // The stream of a deleted agent ends, and reconnecting finds it gone.
-        if (status === 404) agentsRemoved(deleteTree(view), true);
+        if (status === 404) agentsRemoved(deleteTree(id), true);
         else void openAgent(id, call);
       },
     });
@@ -1758,7 +1739,12 @@ function route() {
  * `view` is the conversation just left, which may know the call.
  */
 function openSubagentsPage({ id, call }, view) {
-  const page = { id, call, controller: new AbortController(), found: !!list.agents.get(id) };
+  const page = {
+    id,
+    call,
+    controller: new AbortController(),
+    found: !!(summaryOf(id) || agentsKnown.get(id)),
+  };
   subagentsPage = page;
   showView('subagents');
   showError('');
@@ -1769,9 +1755,15 @@ function openSubagentsPage({ id, call }, view) {
     return showError('This agent was deleted.');
   }
   const returned = openSubagents($('subagents-view'), id, callScope(id, call, view), {
-    collection: () => list,
-    signal: () => listController?.signal,
+    deleted: list.deleted,
     read: (path, signal) => read(path, { signal }),
+    // Subagents are only deleted with their root, so the page's agent is gone too.
+    removed: () => agentsRemoved(deleteTree(id), true),
+    status: (status) => {
+      if (subagentsPage !== page) return;
+      page.status = status;
+      updateConnection();
+    },
     scrollArea,
     title,
     roleTitle,
@@ -1780,7 +1772,8 @@ function openSubagentsPage({ id, call }, view) {
   const active = document.activeElement;
   if (!returned && (!active || active === document.body || !active.getClientRects().length))
     $('header-title').focus({ preventScroll: true });
-  if (!page.found) readSubagentsAgent(page);
+  // A root's summary is kept current. A subagent's may have changed since it was listed.
+  if (!list.agents.get(id)) readSubagentsAgent(page);
 }
 
 /**
@@ -1803,18 +1796,20 @@ function callScope(id, call, view) {
 
 /**
  * Reads the Subagents page's agent, for its name and to learn whether it still exists. An agent
- * known to this page and missing now was deleted while the collection's updates were missed.
+ * known here and missing now was deleted while Fleet's report of it was missed.
  */
 function readSubagentsAgent(page) {
   read(`/agents/${page.id}`, page.controller).then(
     ({ data }) => {
       page.found = true;
       agentsKnown.set(page.id, newestMetadata(agentsKnown.get(page.id), data));
+      agentsRemoved(list.link(page.id, data.parent?.agent), true);
       if (subagentsPage === page) renderHeader();
+      void readAncestors(data.parent?.agent);
     },
     (error) => {
       if (subagentsPage !== page || error.status !== 404) return;
-      if (page.found) agentsRemoved(list.delete(page.id), true);
+      if (page.found) agentsRemoved(deleteTree(page.id), true);
       else
         showError(
           list.deleted.has(page.id) ? 'This agent was deleted.' : 'This agent could not be found.',
@@ -2201,14 +2196,9 @@ async function deleteAgent(deletion) {
 }
 
 /** A subagent is only deleted with its root, so a missing subagent means its tree is gone. */
-function deleteTree(view) {
-  let root = view.id;
-  let parent = view.log.metadata?.parent?.agent;
-  while (parent) {
-    root = parent;
-    parent = list.agents.get(root)?.parent?.agent;
-  }
-  return [...list.delete(root), ...list.delete(view.id)];
+function deleteTree(id) {
+  const root = list.root(id);
+  return [...(root ? list.delete(root) : []), ...list.delete(id)];
 }
 
 function renderDeletion(deletion, message = '') {
@@ -2574,6 +2564,7 @@ setInterval(() => {
   renderSidebar();
   // A stall's deadline gains or loses its day at midnight.
   if (isStalled(focused?.log.activity)) scheduleRender(false);
+  void focused?.stalls?.reread();
   refreshSubagents();
 }, 60_000);
 route();

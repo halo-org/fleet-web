@@ -31,40 +31,81 @@ export class VersionedMap {
 
 const isPinned = (agent) => agent.pinned != null && ['pending', 'busy'].includes(agent.inbox);
 
+/**
+ * The root agents, which Fleet's collection subscription reports. Subagents are listed by the
+ * Subagents page that shows them.
+ */
 export class AgentList {
   agents = new VersionedMap();
 
-  /** Fleet never reuses a deleted agent's ID, so no later read can bring it back. */
-  constructor(deleted = new Set()) {
+  /**
+   * Fleet never reuses a deleted agent's ID, so no later read can bring it back. `parents` holds
+   * the parent of each subagent this browser keeps something of, since Fleet reports a tree's
+   * deletion by its root.
+   */
+  constructor(deleted = new Set(), parents = new Map()) {
     this.deleted = deleted;
+    this.parents = parents;
   }
 
   page(page) {
-    for (const agent of page.agents) {
-      // Subagents go with their root, so a late summary under a deleted parent is gone too.
-      if (this.deleted.has(agent.parent?.agent)) this.deleted.add(agent.id);
+    for (const agent of page.agents)
       if (!this.deleted.has(agent.id)) this.agents.set(agent.id, agent, agent.version);
-    }
   }
 
-  /** Merges a collection update. Returns the agents it newly reports deleted. */
-  update(data, revision) {
+  /** Merges a collection update. Returns the agents it newly reports deleted, with those below. */
+  update(data) {
     this.page({ agents: data.agents || [] });
-    const removed = (data.removed || []).filter((id) => !this.deleted.has(id));
-    for (const id of data.removed || []) {
-      this.agents.set(id, null, revision);
-      this.deleted.add(id);
-    }
-    return removed;
+    return (data.removed || []).flatMap((id) => this.delete(id));
   }
 
-  /** Removes a deleted agent and the subagents known here. Returns the newly removed ones. */
+  /** Removes a deleted agent and the subagents known below it. Returns the newly removed ones. */
   delete(id) {
     if (this.deleted.has(id)) return [];
-    const removed = [id, ...this.children(id).flatMap((child) => this.delete(child.id))];
-    this.deleted.add(id);
-    this.agents.records.delete(id);
+    const below = new Map();
+    for (const [child, parent] of this.parents) {
+      if (!below.has(parent)) below.set(parent, []);
+      below.get(parent).push(child);
+    }
+    const removed = [];
+    const queue = [id];
+    while (queue.length) {
+      const next = queue.shift();
+      if (this.deleted.has(next)) continue;
+      this.deleted.add(next);
+      this.agents.records.delete(next);
+      this.parents.delete(next);
+      removed.push(next);
+      queue.push(...(below.get(next) || []));
+    }
     return removed;
+  }
+
+  /**
+   * Records the parent of a subagent this browser keeps something of, or null for a root. Returns
+   * the agents removed because the parent's tree was already deleted.
+   */
+  link(id, parent) {
+    if (this.deleted.has(parent)) return this.delete(id);
+    if (!this.deleted.has(id)) this.parents.set(id, parent ?? null);
+    return [];
+  }
+
+  /** An agent's parent, null for a root, or undefined when it isn't known here. */
+  parent(id) {
+    const summary = this.agents.get(id);
+    return summary ? (summary.parent?.agent ?? null) : this.parents.get(id);
+  }
+
+  /** An agent's root, or null until its chain of parents is known. */
+  root(id) {
+    const seen = new Set();
+    for (let parent = this.parent(id); parent !== null; parent = this.parent(id)) {
+      if (parent === undefined || seen.has(id)) return null;
+      seen.add(id);
+      id = parent;
+    }
+    return id;
   }
 
   pinned() {
@@ -72,13 +113,6 @@ export class AgentList {
       .values()
       .filter((agent) => !agent.parent && isPinned(agent))
       .sort((a, b) => a.pinned - b.pinned || compare(a.id, b.id));
-  }
-
-  children(parent) {
-    return this.agents
-      .values()
-      .filter((agent) => agent.parent?.agent === parent)
-      .sort((a, b) => compare(a.id, b.id));
   }
 
   /**
