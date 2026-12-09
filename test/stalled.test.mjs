@@ -260,11 +260,12 @@ test('Trace shows a waiting subagent’s deadline in place of Stalled', () => {
   assert.equal(needsAttention({ stalled: null, stalled_descendants: 0 }), false);
 });
 
-// Fleet's scan of an agent's children, a page at a time.
+// Fleet's scan of an agent's children on stalled branches, a page at a time.
 function stalledScan(tree, paths = []) {
   return async (path) => {
     paths.push(path);
     const { searchParams } = new URL(path, 'http://fleet');
+    assert.equal(searchParams.get('stalled'), 'true');
     const agents = tree[searchParams.get('parent')] || [];
     const from = Number(searchParams.get('from') || 0);
     const next = from + 1 < agents.length ? String(from + 1) : null;
@@ -272,7 +273,7 @@ function stalledScan(tree, paths = []) {
   };
 }
 
-test('descends only into branches that report stalled agents', async () => {
+test('descends only into branches that report stalled agents, with the stalled scan', async () => {
   const tree = {
     1: [{ id: '3', stalled: null, stalled_descendants: 1 }],
     3: [{ id: '4', stalled: null, stalled_descendants: 1 }],
@@ -286,11 +287,11 @@ test('descends only into branches that report stalled agents', async () => {
   // Of the nearest, the one with the lowest ID is named, whatever order Fleet scans them in.
   assert.equal((await findStalled('1', stalledScan(tree, paths))).id, '9');
   assert.deepEqual(paths, [
-    '/agents?parent=1&limit=100',
-    '/agents?parent=3&limit=100',
-    '/agents?parent=4&limit=100',
-    '/agents?parent=4&limit=100&from=1',
-    '/agents?parent=4&limit=100&from=2',
+    '/agents?parent=1&stalled=true&limit=100',
+    '/agents?parent=3&stalled=true&limit=100',
+    '/agents?parent=4&stalled=true&limit=100',
+    '/agents?parent=4&stalled=true&limit=100&from=1',
+    '/agents?parent=4&stalled=true&limit=100&from=2',
   ]);
 });
 

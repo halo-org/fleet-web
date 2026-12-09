@@ -563,8 +563,8 @@ test('a call is named by its tool and arguments, or its tool alone while it runs
 });
 
 // The app needs a browser to run, so this reads its source: a call's count comes with the
-// conversation, the Subagents page reads its own pages, and only the stalled search reads every
-// page of an agent's children.
+// conversation, the Subagents page reads its own pages, and the stalled search reads only children
+// on stalled branches.
 test('opening an agent or Trace reads no subagents beyond one that offers their page', async () => {
   const source = (name) => readFile(new URL(`../public/${name}`, import.meta.url), 'utf8');
   const reads = (text) => text.match(/`\/agents\?parent=[^`]*`/g) || [];
@@ -572,6 +572,6 @@ test('opening an agent or Trace reads no subagents beyond one that offers their 
   assert.deepEqual(others, []);
   assert.match(probe, /&limit=1`$/);
   assert.deepEqual(reads(await source('stalled.js')), [
-    '`/agents?parent=${parent}&limit=100${from}`',
+    '`/agents?parent=${parent}&stalled=true&limit=100${from}`',
   ]);
 });

@@ -189,13 +189,13 @@ export function stallStatus(agent, clock) {
 
 /**
  * Finds a stalled agent below `id`, nearest first and then by ID. `read(path)` resolves to a page
- * of agents. Only branches that report stalled agents are visited.
+ * of agents. Fleet scans only the children on stalled branches, so no other agents are read.
  */
 export async function findStalled(id, read) {
   const queue = [id];
   const seen = new Set(queue);
   while (queue.length) {
-    const agents = await readChildren(queue.shift(), read);
+    const agents = await stalledChildren(queue.shift(), read);
     agents.sort((a, b) => compare(a.id, b.id));
     const stalled = agents.find((agent) => agent.stalled);
     if (stalled) return stalled;
@@ -209,13 +209,13 @@ export async function findStalled(id, read) {
   return null;
 }
 
-/** Every page of an agent's children. */
-async function readChildren(parent, read) {
+/** Every page of an agent's children that are stalled or have stalled agents below them. */
+async function stalledChildren(parent, read) {
   const agents = [];
   let next;
   do {
     const from = next ? `&from=${encodeURIComponent(next)}` : '';
-    const page = await read(`/agents?parent=${parent}&limit=100${from}`);
+    const page = await read(`/agents?parent=${parent}&stalled=true&limit=100${from}`);
     agents.push(...page.agents);
     next = page.next;
   } while (next);
