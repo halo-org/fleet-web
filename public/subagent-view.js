@@ -1,26 +1,40 @@
 import { node } from './render.js';
-import { ChildPages, views } from './subagents.js';
+import { ChildPages, subagentsPath, views } from './subagents.js';
 import { renderAgentLinks } from './trace-render.js';
 
 const labels = { live: 'Live', ended: 'Ended' };
 const empty = { live: 'No live subagents', ended: 'No ended subagents' };
-// Each agent's page as it was left, so Back returns to the same view, pages and place.
+// Each page as it was left, so Back returns to the same view, pages and place. An agent's page and
+// the pages scoped to its calls are kept apart.
 const screens = new Map();
 let screen = null;
 let elements = null;
 let frame = null;
 
 /**
- * Opens the Subagents page of agent `id` in `container`. `app` gives the agent list
- * `collection()`, which a reconnect replaces, a signal that ends with it, `read(path, signal)`,
- * the `scrollArea` and the `title` and `roleTitle` of agents and roles. True when focus returned
- * to the row of the subagent last opened from here.
+ * Opens the Subagents page of agent `id` in `container`, or with a `scope`, the page of the
+ * subagents its call `scope.call` created, which names the call by its `name` and `summary` when
+ * they are known. `app` gives the agent list `collection()`, which a reconnect replaces, a signal
+ * that ends with it, `read(path, signal)`, the `scrollArea` and the `title` and `roleTitle` of
+ * agents and roles. True when focus returned to the row of the subagent last opened from here.
  */
-export function openSubagents(container, id, app) {
+export function openSubagents(container, id, scope, app) {
   elements ??= build(container);
   elements.app = app;
-  screen = screens.get(id) || { id, view: 'live', loading: {}, failed: {}, slow: {}, places: {} };
-  screens.set(id, screen);
+  const call = scope?.call ?? null;
+  const key = subagentsPath(id, call);
+  screen = screens.get(key) || {
+    key,
+    id,
+    call,
+    view: 'live',
+    loading: {},
+    failed: {},
+    slow: {},
+    places: {},
+  };
+  screens.set(key, screen);
+  describe(scope);
   screen.controller = new AbortController();
   // Reloading the page keeps its view. The view chosen last on this agent's page wins otherwise.
   screen.view = history.state?.subagentsView || screen.view;
@@ -40,9 +54,9 @@ export function closeSubagents() {
   screen = null;
 }
 
-/** Forgets a deleted agent's page. */
+/** Forgets a deleted agent's pages. */
 export function forgetSubagents(id) {
-  screens.delete(id);
+  for (const [key, saved] of screens) if (saved.id === id) screens.delete(key);
 }
 
 /** Draws the open page again on the next frame, as summaries arrive. */
@@ -55,6 +69,12 @@ export function refreshSubagents() {
 }
 
 function build(container) {
+  const scope = node('p', 'subagents-scope');
+  scope.lead = node('span', 'subagents-scope-lead');
+  scope.name = node('span', 'trace-name');
+  scope.summary = node('span', 'trace-summary');
+  scope.append(scope.lead, ' ', scope.name, ' ', scope.summary);
+  const all = node('a', 'text-button subagents-all', 'All subagents');
   const tabs = node('div', 'subagents-tabs');
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-label', 'Subagents');
@@ -106,8 +126,28 @@ function build(container) {
     choose(view);
     panels[view].tab.focus();
   });
-  container.append(tabs, ...Object.values(panels));
-  return { panels };
+  const bar = node('div', 'subagents-bar');
+  const controls = node('div', 'subagents-controls');
+  controls.append(tabs, all);
+  bar.append(scope, controls);
+  container.append(bar, ...Object.values(panels));
+  return { panels, scope, all };
+}
+
+/**
+ * Says which call a scoped page lists the subagents of, as its row in Trace does. A call that
+ * isn't known here is named by its ID.
+ */
+function describe(scope) {
+  const line = elements.scope;
+  line.hidden = elements.all.hidden = !scope;
+  if (!scope) return;
+  elements.all.href = subagentsPath(screen.id);
+  line.lead.textContent = scope.name ? 'Created by' : 'Created by call';
+  line.name.textContent = scope.name || scope.call;
+  line.summary.textContent = scope.name ? scope.summary : '';
+  line.summary.hidden = !line.summary.textContent;
+  line.title = line.textContent.replaceAll(/\s+/g, ' ').trim();
 }
 
 function choose(view) {
@@ -207,7 +247,7 @@ function render() {
     if (screen.pages?.started('live') || screen.pages?.started('ended'))
       screen.reload = screen.pages;
     screen.collection = new WeakRef(collection);
-    screen.pages = new ChildPages(screen.id);
+    screen.pages = new ChildPages(screen.id, screen.call);
     screen.failed = {};
   }
   for (const [view, panel] of Object.entries(panels)) {
@@ -219,9 +259,9 @@ function render() {
   const view = screen.view;
   const panel = panels[view];
   const pages = screen.pages;
-  // The page is shared, so another agent's rows go first.
-  if (panel.agent !== screen.id) {
-    panel.agent = screen.id;
+  // The page is shared, so another page's rows go first.
+  if (panel.screen !== screen.key) {
+    panel.screen = screen.key;
     panel.list.replaceChildren();
   }
   const rows = pages.rows(view, collection.agents.values());

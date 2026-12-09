@@ -49,7 +49,7 @@ import {
 import { enableSheets } from './sheet.js';
 import { enableSidebarSwipe } from './sidebar.js';
 import { TitleEdit, agentTitle, initialTitle, newestMetadata } from './titles.js';
-import { backgroundCalls, toolLabel, traceRows } from './trace.js';
+import { backgroundCalls, callName, toolLabel, traceRows } from './trace.js';
 import { renderTrace } from './trace-render.js';
 import { renderBackground } from './background.js';
 import {
@@ -100,6 +100,8 @@ let skillPage = null;
 let usagePage = null;
 // The agent whose Subagents page is open.
 let subagentsPage = null;
+// A call's Subagents page whose header was followed back to the call.
+let returnToCall = null;
 let trace = false;
 let sending = false;
 const interrupting = new Set();
@@ -155,7 +157,8 @@ function roleTitle(name) {
   return rolePicker.roleTitle(name);
 }
 
-// Trace names agents' roles too, so it is drawn again once their titles are known.
+// Conversations and the Subagents page name roles too, so they are drawn again once their titles
+// are known.
 function showRoleTitles() {
   renderSidebar();
   scheduleRender(false);
@@ -454,10 +457,18 @@ function canOpenMenu() {
   return known && !isSubagent() && !inboxWriting;
 }
 
-/** Subagents are never removed alone, so once one is found the agent keeps the way to them. */
+/**
+ * Subagents are never removed alone, so once one is found, or a call counts one, the agent keeps
+ * the way to them.
+ */
 function listsSubagents() {
   if (!focused) return false;
-  focused.subagentsFound = hasSubagents(focused.id, focused.subagentsFound, list.agents.values());
+  focused.subagentsFound = hasSubagents(
+    focused.id,
+    focused.subagentsFound,
+    list.agents.values(),
+    focused.log.subagents,
+  );
   return focused.subagentsFound;
 }
 
@@ -546,14 +557,20 @@ function renderHeader() {
     $('header-parent').title = `Back to the creating call in ${name}`;
     $('header-parent').setAttribute('aria-label', `Back to ${name}'s trace`);
   } else if (subagentsPage) {
-    const id = subagentsPage.id;
+    const { id, call } = subagentsPage;
     const name = title(
       newestMetadata(list.agents.get(id), agentsKnown.get(id)) || { id, role: 'Agent' },
     );
-    $('header-parent').href = `#agent/${id}`;
+    // A page of one call's subagents leads back to that call.
+    $('header-parent').href =
+      call === null ? `#agent/${id}` : `#agent/${id}?call=${encodeURIComponent(call)}`;
     $('header-parent-name').textContent = name;
-    $('header-parent').title = `Back to ${name}`;
-    $('header-parent').setAttribute('aria-label', `Back to ${name}`);
+    $('header-parent').title =
+      call === null ? `Back to ${name}` : `Back to the creating call in ${name}`;
+    $('header-parent').setAttribute(
+      'aria-label',
+      call === null ? `Back to ${name}` : `Back to ${name}'s trace`,
+    );
   }
   // The composer keeps its place while a conversation loads. Until Fleet says whether the
   // agent takes messages, it can't be used; after that, sending waits until it is ready.
@@ -732,7 +749,6 @@ function toggleTrace() {
     view.moved = false;
   }
   trace = !trace;
-  if (trace && view) void loadChildren(view);
   scheduleRender();
 }
 
@@ -741,22 +757,20 @@ function rememberView() {
   if (document.activeElement === $('header-subagents')) leftForSubagents.add(focused.id);
   else leftForSubagents.delete(focused.id);
   if (!focused.positioned) return;
-  const active = document.activeElement?.closest('.trace-agent');
-  const link = active && $('events').contains(active) ? active : null;
-  const running = active && $('background').contains(active) ? active : null;
-  const element = link || traceAnchor()[0]?.element;
+  // A call left through its Subagents link takes focus again on the return.
+  const subagents = document.activeElement?.closest('.trace-subagents');
+  const row = subagents && $('events').contains(subagents) ? subagents.closest('.trace-row') : null;
+  const element = row || traceAnchor()[0]?.element;
   bookmarks.set(focused.id, {
     trace,
     expanded: new Set(focused.traceExpanded),
     oldest: focused.hasOlder ? focused.oldest : '0',
     end: following,
     top: scrollArea.scrollTop,
-    focusAgent: (link || running)?.dataset.agent,
-    focusRunning: !!running,
+    focusSubagents: row?.row.call.id,
     anchor: element && {
       key: element.dataset.key,
       cursor: element.dataset.cursor,
-      agent: element.dataset.agent,
       offset: element.getBoundingClientRect().top - scrollArea.getBoundingClientRect().top,
     },
   });
@@ -765,19 +779,16 @@ function rememberView() {
 function restoreView(view) {
   const saved = view.restore;
   if (saved) {
-    const links = [...$('events').querySelectorAll('.trace-agent')];
     const rows = [...$('events').children];
     const anchor = saved.anchor;
     const element =
       saved.call != null
         ? rows.find((row) => row.dataset.key === `tool:${saved.call}`)
-        : anchor?.agent
-          ? links.find((link) => link.dataset.agent === anchor.agent)
-          : rows.find(
-              (row) =>
-                anchor &&
-                (trace ? row.dataset.key === anchor.key : row.dataset.cursor === anchor.cursor),
-            );
+        : rows.find(
+            (row) =>
+              anchor &&
+              (trace ? row.dataset.key === anchor.key : row.dataset.cursor === anchor.cursor),
+          );
     const top = element
       ? scrollArea.scrollTop +
         element.getBoundingClientRect().top -
@@ -793,9 +804,12 @@ function restoreView(view) {
       scrollArea.scrollTo({ top, behavior: 'instant' });
       placed();
     }
-    const focus = (
-      saved.focusRunning ? [...$('background').querySelectorAll('.trace-agent')] : links
-    ).find((link) => link.dataset.agent === saved.focusAgent);
+    const focus =
+      trace &&
+      saved.focusSubagents != null &&
+      rows
+        .find((row) => row.dataset.key === `tool:${saved.focusSubagents}`)
+        ?.querySelector('.trace-subagents');
     if (focus) focus.focus({ preventScroll: true });
     else if (saved.focusCall && element) element.firstElementChild.focus({ preventScroll: true });
   } else {
@@ -811,10 +825,10 @@ function renderHistory(view) {
       view.events || [],
       view.log.tools.values(),
       view.log.preview,
-      list.children(view.id),
+      view.log.subagents,
       view.log.activity,
     );
-    renderTrace($('events'), view.traceRows, view.traceExpanded, title, roleTitle);
+    renderTrace($('events'), view.traceRows, view.traceExpanded, view.id);
   } else {
     // A message that takes the place of its preview or pending bubble must not arrive twice.
     const live =
@@ -827,11 +841,11 @@ function renderHistory(view) {
 
 /** Running async calls, listed in Trace only. */
 function renderBackgroundCalls(view) {
-  const calls = backgroundCalls(view.events || [], view.log.tools.values(), list.children(view.id));
+  const calls = backgroundCalls(view.events || [], view.log.tools.values(), view.log.subagents);
   const section = $('background');
   const active = section.contains(document.activeElement) ? document.activeElement : null;
-  renderBackground(section, trace ? calls : [], view.id, title, roleTitle);
-  // Moving a row drops its focus, and a finished call takes its links with it.
+  renderBackground(section, trace ? calls : [], view.id);
+  // Moving a row drops its focus, and a finished call takes its link with it.
   if (active && (document.activeElement !== active || section.hidden)) {
     const target = section.hidden
       ? $('header-title')
@@ -937,7 +951,6 @@ function scheduleRender(updateEvents = true) {
       !!background.length ||
       !!stall.notice;
     renderHeader();
-    $('subagents-notice').hidden = !trace || !focused.childrenError;
     if (!focused.positioned) {
       focused.positioned = true;
       restoreView(focused);
@@ -973,7 +986,6 @@ async function connectList(resume = true) {
     settledLoaded = false;
     settledNext = undefined;
     list.page(first.data);
-    if (focused && trace) void loadChildren(focused);
     // The new list may have missed what the old one learned, including a deletion.
     if (focused && !focused.subagentsFound) void findSubagents(focused);
     if (subagentsPage) readSubagentsAgent(subagentsPage);
@@ -996,8 +1008,8 @@ async function connectList(resume = true) {
         agentsRemoved(list.update(JSON.parse(event.data), event.id), true);
         renderSidebar();
         refreshSubagents();
-        // Subagent summaries carry their status in Trace and a stall reason in chat.
-        if (trace || isStalled(focused?.log.activity)) scheduleRender(false);
+        // A stalled subagent's summary carries the reason the notice gives.
+        if (isStalled(focused?.log.activity)) scheduleRender(false);
       },
       onReset: () => connectList(false),
     });
@@ -1079,33 +1091,6 @@ async function readChildren(parent, collection, signal) {
     scheduleRender(false);
   } while (next);
   return true;
-}
-
-function loadChildren(view) {
-  if (!listController) return Promise.resolve();
-  if (view.childrenCollection === list && !view.childrenError) return view.childrenPromise;
-  const collection = list;
-  view.childrenController?.abort();
-  const controller = new AbortController();
-  view.childrenController = controller;
-  const signal = AbortSignal.any([
-    view.controller.signal,
-    listController.signal,
-    controller.signal,
-  ]);
-  view.childrenCollection = collection;
-  view.childrenError = false;
-  scheduleRender(false);
-  view.childrenPromise = (async () => {
-    try {
-      await readChildren(view.id, collection, signal);
-    } catch {
-      if (!signal.aborted && collection === list) view.childrenError = true;
-    } finally {
-      if (!signal.aborted && collection === list) scheduleRender(false);
-    }
-  })();
-  return view.childrenPromise;
 }
 
 /** A stalled agent below the view's agent, once found for its current activity. */
@@ -1252,18 +1237,23 @@ async function loadSettled() {
   }
 }
 
-async function openAgent(id, call) {
+/**
+ * Opens agent `id`'s conversation, or its Trace at `call`. Returning to a call from the page of
+ * its subagents focuses the way back to them.
+ */
+async function openAgent(id, call, fromSubagents = false) {
   rememberView();
   saveDraft();
   if (focused?.log.metadata) agentsKnown.set(focused.id, focused.log.metadata);
   focused?.controller.abort();
   let saved = bookmarks.get(id);
-  if (call != null && (!saved?.trace || !saved.expanded.has(`tool:${call}`))) {
+  if (call != null && (fromSubagents || !saved?.trace || !saved.expanded.has(`tool:${call}`))) {
     saved = {
       ...saved,
       trace: true,
       expanded: new Set([...(saved?.expanded || []), `tool:${call}`]),
       call,
+      focusSubagents: fromSubagents ? call : undefined,
     };
   }
   trace = saved?.trace ?? false;
@@ -1305,11 +1295,10 @@ async function openAgent(id, call) {
   $('working-indicator').hidden = true;
   $('stall-notice').hidden = true;
   $('background-hint').hidden = true;
-  renderBackground($('background'), [], id, title, roleTitle);
+  renderBackground($('background'), [], id);
   $('conversation-empty').hidden = true;
   $('older-events').hidden = true;
   $('older-events').disabled = false;
-  $('subagents-notice').hidden = true;
   $('composer').value = drafts[id] || '';
   $('composer').placeholder = 'Send a message…';
   viewError = null;
@@ -1324,7 +1313,6 @@ async function openAgent(id, call) {
   void findSubagents(view);
   try {
     const base = `/agents/${id}`;
-    const children = trace ? loadChildren(view) : Promise.resolve();
     const [agent, events, messages, activity, tools] = await Promise.all([
       read(base, controller),
       read(`${base}/events?direction=backward&limit=100`, controller),
@@ -1341,13 +1329,16 @@ async function openAgent(id, call) {
     log.activity = activity.data;
     log.activityRevision = activity.revision;
     resumes.get(id)?.reloaded(activity.revision);
-    log.tools.snapshot(tools.data, tools.revision);
+    log.toolCallPage(tools.data, tools.revision);
     view.oldest = events.data.at(-1)?.cursor;
     view.hasOlder = events.data.length === 100;
     while (
       view.hasOlder &&
       ((saved?.oldest && compare(view.oldest, saved.oldest) > 0) ||
-        (call != null && !log.hasToolCall(call)))
+        (call != null && !log.hasToolCall(call)) ||
+        // A call left for its subagents may have resolved since, taking its count with its
+        // history.
+        (saved?.focusSubagents != null && !log.hasToolCall(saved.focusSubagents)))
     ) {
       const cursor = view.oldest;
       const page = await read(
@@ -1359,9 +1350,6 @@ async function openAgent(id, call) {
       view.oldest = page.data.at(-1)?.cursor;
       view.hasOlder = page.data.length === 100;
     }
-    await children;
-    await view.childrenPromise;
-    if (controller.signal.aborted) return;
     view.ready = true;
     $('older-events').hidden = !view.hasOlder;
     if (isSubagent()) $('composer').value = '';
@@ -1445,6 +1433,8 @@ async function loadOlder() {
     view.oldest = page.data.at(-1)?.cursor;
     view.events = view.log.orderedEvents();
     renderHistory(view);
+    // Earlier calls can count the first subagents, which the status menu then leads to.
+    renderHeader();
     renderPreview($('preview'), trace ? null : view.log.preview);
     // Earlier results can finish background calls, but never start them.
     if (!renderBackgroundCalls(view).length) $('background-hint').hidden = true;
@@ -1702,13 +1692,17 @@ function route() {
   closeSubagents();
   subagentsPage?.controller.abort();
   subagentsPage = null;
+  const back = returnToCall;
+  returnToCall = null;
   const match = /^#agent\/(\d{1,39})(?:\?(.*))?$/.exec(location.hash);
   if (match) {
-    void openAgent(match[1], new URLSearchParams(match[2]).get('call'));
+    const call = new URLSearchParams(match[2]).get('call');
+    void openAgent(match[1], call, call != null && back?.id === match[1] && back.call === call);
     return;
   }
   rememberView();
   saveDraft();
+  const view = focused;
   focused?.controller.abort();
   focused = null;
   stopGlide();
@@ -1721,7 +1715,7 @@ function route() {
   const skills = skillRoute(location.hash);
   const subagents = subagentsRoute(location.hash);
   if (subagents) {
-    openSubagentsPage(subagents);
+    openSubagentsPage(subagents, view);
   } else if (providers) {
     showView('providers');
     showError('');
@@ -1759,9 +1753,12 @@ function route() {
   updateConnection();
 }
 
-/** An agent's subagents, live or ended, on a page of their own. */
-function openSubagentsPage(id) {
-  const page = { id, controller: new AbortController(), found: !!list.agents.get(id) };
+/**
+ * An agent's subagents, live or ended, on a page of their own, or those one of its calls created.
+ * `view` is the conversation just left, which may know the call.
+ */
+function openSubagentsPage({ id, call }, view) {
+  const page = { id, call, controller: new AbortController(), found: !!list.agents.get(id) };
   subagentsPage = page;
   showView('subagents');
   showError('');
@@ -1771,7 +1768,7 @@ function openSubagentsPage(id) {
     renderHeader();
     return showError('This agent was deleted.');
   }
-  const returned = openSubagents($('subagents-view'), id, {
+  const returned = openSubagents($('subagents-view'), id, callScope(id, call, view), {
     collection: () => list,
     signal: () => listController?.signal,
     read: (path, signal) => read(path, { signal }),
@@ -1784,6 +1781,24 @@ function openSubagentsPage(id) {
   if (!returned && (!active || active === document.body || !active.getClientRects().length))
     $('header-title').focus({ preventScroll: true });
   if (!page.found) readSubagentsAgent(page);
+}
+
+/**
+ * The call a Subagents page is scoped to, named as Trace names it when the conversation just left
+ * knows it. The name is kept in the page's history entry, so Back and reloads show it again.
+ */
+function callScope(id, call, view) {
+  if (call === null) return null;
+  const kept = history.state?.subagentsCall;
+  if (kept?.call === call) return kept;
+  const known =
+    view?.id === id && view.ready
+      ? callName(view.log.events.values(), view.log.tools.values(), call)
+      : null;
+  if (!known) return { call, name: '', summary: '' };
+  const scope = { call, ...known };
+  history.replaceState({ ...history.state, subagentsCall: scope }, '');
+  return scope;
 }
 
 /**
@@ -2367,14 +2382,17 @@ $('snooze-dialog').oncancel = (event) => {
 };
 $('older-events').onclick = loadOlder;
 $('retry-stall').onclick = () => void resumeStalled();
-$('retry-subagents').onclick = () => {
-  if (focused) void loadChildren(focused);
-};
 $('more-settled').onclick = loadSettled;
 for (const button of $('agent-shelf').children)
   button.onclick = () =>
     showAgents(button.dataset.view === sidebarView ? 'pending' : button.dataset.view);
 $('background').addEventListener('click', showCall);
+// The header of a call's Subagents page returns to the call. Back returns to where the reader was.
+$('header-parent').addEventListener('click', (event) => {
+  const modified =
+    event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+  returnToCall = !modified && subagentsPage?.call != null ? subagentsPage : null;
+});
 $('trace').onclick = toggleTrace;
 // Opening a row's details is reading, so new activity stops pulling the view to the end.
 $('events').addEventListener('click', (event) => {
@@ -2554,9 +2572,8 @@ document.addEventListener('keydown', (event) => {
 });
 setInterval(() => {
   renderSidebar();
-  // Agent links show how long each agent has been in its state, and a stall's deadline gains or
-  // loses its day at midnight.
-  if (trace || isStalled(focused?.log.activity)) scheduleRender(false);
+  // A stall's deadline gains or loses its day at midnight.
+  if (isStalled(focused?.log.activity)) scheduleRender(false);
   refreshSubagents();
 }, 60_000);
 route();

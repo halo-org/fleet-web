@@ -1,5 +1,5 @@
 import { node, icon, copyButton, contentText, contentImages, relativeTime } from './render.js';
-import { childStatus } from './subagents.js';
+import { childStatus, subagentsPath } from './subagents.js';
 import { outputSummary } from './trace.js';
 import { renderValue } from './value-view.js';
 
@@ -227,20 +227,26 @@ export function renderAgentLinks(list, agents, agentTitle, roleTitle) {
   }
 }
 
-function updateAgents(element) {
-  const agents = element.row.children || [];
-  if (!agents.length) {
-    element.agents?.remove();
+/** How Trace names the agents a call has created. */
+export function subagentsText(count) {
+  return `${count} ${count === 1 ? 'subagent' : 'subagents'}`;
+}
+
+/** The way from a call to the Subagents page of the agents it created, once it has any. */
+function updateSubagents(element) {
+  const { row } = element;
+  if (!row.subagents) {
+    element.subagents?.remove();
     return;
   }
-  if (!element.agents) {
-    element.agents = node('section', 'trace-section trace-agents');
-    element.agents.append(node('div', 'trace-section-heading', 'Agents created'));
-    element.agentList = node('ul', 'trace-agent-list');
-    element.agents.append(element.agentList);
+  if (!element.subagents) {
+    element.subagents = node('a', 'text-button trace-subagents');
+    element.subagents.append(icon('subagents'), node('span', '', 'Subagents'), icon('chevron'));
   }
-  if (element.body.firstChild !== element.agents) element.body.prepend(element.agents);
-  renderAgentLinks(element.agentList, agents, element.agentTitle, element.roleTitle);
+  const href = subagentsPath(element.agentId, row.call.id);
+  if (element.subagents.getAttribute('href') !== href) element.subagents.href = href;
+  element.subagents.title = `Show the ${subagentsText(row.subagents)} this call created`;
+  if (element.body.firstChild !== element.subagents) element.body.prepend(element.subagents);
 }
 
 function updateDetails(element) {
@@ -332,7 +338,7 @@ function updateDetails(element) {
       element.sections.delete(key);
     }
   }
-  updateAgents(element);
+  updateSubagents(element);
   setText(element.meta, metadata(element.row));
   element.raw.hidden = !rawEvents(element.row).length;
 }
@@ -345,15 +351,15 @@ function createRow(expanded) {
   element.symbol = node('span', 'trace-symbol');
   element.toolName = node('span', 'trace-name');
   element.summary = node('span', 'trace-summary');
-  element.agentsCount = node('span', 'trace-agent-count');
-  element.agentsCount.title = 'Agents created by this call';
+  element.subagentsCount = node('span', 'trace-subagents-count');
+  element.subagentsCount.title = 'Subagents this call created';
   element.outcome = node('span', 'trace-outcome');
   summary.append(
     chevron,
     element.symbol,
     element.toolName,
     element.summary,
-    element.agentsCount,
+    element.subagentsCount,
     element.outcome,
   );
   element.append(summary);
@@ -366,9 +372,8 @@ function createRow(expanded) {
   return element;
 }
 
-function updateRow(element, row, agentTitle, roleTitle) {
-  element.agentTitle = agentTitle;
-  element.roleTitle = roleTitle;
+function updateRow(element, row, agentId) {
+  element.agentId = agentId;
   element.row = row;
   element.dataset.key = row.key;
   element.dataset.kind = row.kind;
@@ -388,10 +393,9 @@ function updateRow(element, row, agentTitle, roleTitle) {
   setText(element.toolName, row.name || '');
   element.toolName.hidden = !row.name;
   setText(element.summary, row.summary);
-  const count = row.children?.length || 0;
-  const agents = count ? `${count} ${count === 1 ? 'agent' : 'agents'}` : '';
-  setText(element.agentsCount, agents);
-  element.agentsCount.hidden = !count;
+  const subagents = row.subagents ? subagentsText(row.subagents) : '';
+  setText(element.subagentsCount, subagents);
+  element.subagentsCount.hidden = !subagents;
   let outcome = '';
   if (row.kind === 'tool') {
     outcome = row.result ? outputSummary(row.result.payload.output) : status;
@@ -404,14 +408,15 @@ function updateRow(element, row, agentTitle, roleTitle) {
   element.outcome.title = outcome;
   element.firstElementChild.setAttribute(
     'aria-label',
-    [label, row.name, status, row.summary, agents, outcome !== status ? outcome : '']
+    [label, row.name, status, row.summary, subagents, outcome !== status ? outcome : '']
       .filter(Boolean)
       .join(' · '),
   );
   updateDetails(element);
 }
 
-export function renderTrace(container, rows, expanded, agentTitle, roleTitle) {
+/** Draws Trace's rows for agent `agentId`, keeping open rows, focus and selections. */
+export function renderTrace(container, rows, expanded, agentId) {
   if (container.dataset.view !== 'trace') {
     container.replaceChildren();
     container.dataset.view = 'trace';
@@ -430,7 +435,7 @@ export function renderTrace(container, rows, expanded, agentTitle, roleTitle) {
       expanded.delete(element.dataset.key);
       if (element.open) expanded.add(row.key);
     }
-    updateRow(element, row, agentTitle, roleTitle);
+    updateRow(element, row, agentId);
     keep.add(element);
     if (element !== position) container.insertBefore(element, position);
     position = element.nextElementSibling;

@@ -402,3 +402,59 @@ test('late subagent summaries under a deleted parent stay gone', () => {
   assert.deepEqual(list.agents.values(), []);
   assert.deepEqual([...list.deleted], ['7', '8', '10']);
 });
+
+const delegate = (id) => ({ type: 'tool_call', id, tool: 'delegate', is_async: true, input: {} });
+const response = (cursor, ids, subagents) => ({
+  status: 'settled',
+  cursor,
+  payload: { type: 'model_response', output: ids.map(delegate) },
+  ...(subagents && { subagents }),
+});
+const call = (id, subagents, status = 'pending') =>
+  status === 'pending'
+    ? { status, id, tool: 'delegate', is_async: true, interrupt_pending: false, subagents }
+    : { status, id, subagents };
+
+test('a call’s count is the one read at the highest revision, from any source', () => {
+  const log = new Conversation();
+  log.toolCallPage([call('a', 2)], '10');
+  assert.equal(log.subagents.get('a'), 2);
+  // A history page read earlier arrives later and cannot lower it.
+  log.eventPage([response('1', ['a'], { a: 1 })], '9');
+  assert.equal(log.subagents.get('a'), 2);
+  log.update({ tool_calls: [call('a', 3)] }, '11');
+  assert.equal(log.subagents.get('a'), 3);
+  // The final count arrives with the resolution and outlives the pending call.
+  log.update({ tool_calls: [call('a', 4, 'resolved')] }, '12');
+  assert.deepEqual(log.tools.values(), []);
+  assert.equal(log.subagents.get('a'), 4);
+  // Replayed updates and events from the subscription, which carry no counts, change nothing.
+  log.update({ tool_calls: [call('a', 3)] }, '11');
+  log.update({ events: [response('1', ['a'])] }, '13');
+  assert.equal(log.subagents.get('a'), 4);
+  log.eventPage([response('1', ['a'], { a: 4 })], '14');
+  assert.equal(log.subagents.get('a'), 4);
+});
+
+test('a call loaded later with earlier history takes its count from that page', () => {
+  const log = new Conversation();
+  log.eventPage([response('5', ['b'])], '20');
+  log.eventPage([response('1', ['old'], { old: 7 })], '21', '5');
+  assert.equal(log.subagents.get('old'), 7);
+  assert.equal(log.subagents.get('b'), 0);
+});
+
+test('counts of zero are left out, as an older Fleet leaves out every count', () => {
+  const log = new Conversation();
+  log.toolCallPage([call('a')], '5');
+  log.eventPage([response('1', ['a', 'b'])], '5');
+  // A call left out of a page's counts has none, whatever its ID.
+  log.eventPage([response('2', ['c', 'constructor', '__proto__'], { c: 2 })], '5');
+  assert.equal(log.subagents.get('constructor'), 0);
+  assert.equal(log.subagents.get('__proto__'), 0);
+  assert.equal(log.subagents.get('c'), 2);
+  log.update({ tool_calls: [call('a', undefined, 'resolved')] }, '6');
+  assert.equal(log.subagents.get('a'), 0);
+  assert.equal(log.subagents.get('b'), 0);
+  assert.deepEqual(log.subagents.values(), [2]);
+});

@@ -55,10 +55,27 @@ export function outputSummary(output) {
 }
 
 /**
- * Async calls the server reports as pending, oldest first. Calls outside the loaded history come
- * first, without arguments. A loaded result means the call has finished.
+ * How Trace names call `id`: its tool and a summary of its arguments. Null when the call is
+ * neither loaded nor running.
  */
-export function backgroundCalls(events, tools = [], children = []) {
+export function callName(events, tools, id) {
+  for (const event of events) {
+    if (event.status === 'deleted' || event.payload.type !== 'model_response') continue;
+    const call = event.payload.output.find(
+      (block) => block.type === 'tool_call' && block.id === id,
+    );
+    if (call) return { name: toolLabel(call), summary: inputSummary(call.input) };
+  }
+  const running = tools.find((tool) => tool.id === id);
+  return running ? { name: toolLabel(running), summary: '' } : null;
+}
+
+/**
+ * Async calls the server reports as pending, oldest first. Calls outside the loaded history come
+ * first, without arguments. A loaded result means the call has finished. `subagents` gives the
+ * number of agents each call has created, by call ID.
+ */
+export function backgroundCalls(events, tools = [], subagents = new Map()) {
   const calls = new Map();
   const finished = new Set();
   for (const event of events) {
@@ -83,16 +100,23 @@ export function backgroundCalls(events, tools = [], children = []) {
         name: toolLabel(tool),
         summary: loaded ? inputSummary(loaded.block.input) : '',
         loaded: !!loaded,
-        children: children
-          .filter((agent) => agent.parent.call === tool.id)
-          .sort((a, b) => compare(a.id, b.id)),
+        subagents: subagents.get(tool.id) || 0,
       };
     })
     .sort(order);
 }
 
-// A display projection only: never fold results or previews into the durable event cache.
-export function traceRows(events, tools = [], preview = null, children = [], activity = {}) {
+/**
+ * A display projection only: never fold results or previews into the durable event cache.
+ * `subagents` gives the number of agents each call has created, by call ID.
+ */
+export function traceRows(
+  events,
+  tools = [],
+  preview = null,
+  subagents = new Map(),
+  activity = {},
+) {
   const ordered = events
     .filter((event) => event.status !== 'deleted')
     .sort((a, b) => compare(a.cursor, b.cursor));
@@ -103,12 +127,6 @@ export function traceRows(events, tools = [], preview = null, children = [], act
     tool.interrupt_pending ||
     (activity.interrupt_pending &&
       (!tool.is_async || activity.interrupt_includes_async_tool_calls));
-  const agentsByCall = new Map();
-  for (const agent of children) {
-    const id = agent.parent.call;
-    if (!agentsByCall.has(id)) agentsByCall.set(id, []);
-    agentsByCall.get(id).push(agent);
-  }
   const calls = new Set();
   const detaches = new Map();
   const results = new Map();
@@ -144,7 +162,7 @@ export function traceRows(events, tools = [], preview = null, children = [], act
               ? 'stopping'
               : 'pending'
             : 'unavailable',
-      children: agentsByCall.get(id) || [],
+      subagents: subagents.get(id) || 0,
       call,
       event,
       detach: detaches.get(id),

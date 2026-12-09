@@ -1392,13 +1392,24 @@ summary.trace-line:active,
   color: var(--muted);
   font-size: 12px;
 }
-.trace-agent-count {
+.trace-subagents-count {
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--hover);
   color: var(--muted);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The way to a call's subagents leads its details, in line with the sections below. */
+.trace-subagents {
+  margin: 0 0 4px -10px;
+}
+.trace-subagents svg:last-child {
+  width: 12px;
+  height: 12px;
+  color: var(--faint);
 }
 .trace-agent-list {
   padding: 0;
@@ -1786,9 +1797,6 @@ summary.trace-line:active,
   width: 12px;
   height: 12px;
 }
-.background .trace-agent-list {
-  margin: 0 0 4px 38px;
-}
 /*
  * A Subagents page lists an agent's subagents as Trace does, under a switch between those still
  * live and those that ended. The switch stays in reach above thousands of rows.
@@ -1798,18 +1806,54 @@ summary.trace-line:active,
   margin: 0 auto;
   padding: 0 30px 32px;
 }
-.subagents-tabs {
+.subagents-bar {
   position: sticky;
   top: 0;
   z-index: 1;
-  display: flex;
-  gap: 4px;
   padding: 10px 0 8px;
   background: var(--bg);
 }
 /* A connection notice over the page leaves the switch below it. */
-.main:has(> .view-status .status-pill) .subagents-tabs {
+.main:has(> .view-status .status-pill) .subagents-bar {
   padding-top: var(--status-space);
+}
+/* A page of one call's subagents names the call as its row in Trace does. */
+.subagents-scope {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.subagents-scope-lead {
+  flex-shrink: 0;
+}
+/* The tool's name gives way to the summary only once both are long. */
+.subagents-scope .trace-name {
+  flex: 0 1 auto;
+  max-width: none;
+  min-width: 0;
+  color: var(--text);
+}
+.subagents-scope .trace-summary {
+  flex: 1 1 0;
+  min-width: 30%;
+}
+.subagents-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.subagents-tabs {
+  display: flex;
+  gap: 4px;
+}
+.subagents-all {
+  margin-right: -10px;
 }
 .subagents-tab {
   min-height: 32px;

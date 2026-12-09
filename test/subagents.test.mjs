@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AgentList } from '../public/state.js';
-import { ChildPages, childStatus, hasSubagents, subagentsRoute } from '../public/subagents.js';
+import { AgentList, Conversation } from '../public/state.js';
+import {
+  ChildPages,
+  childStatus,
+  hasSubagents,
+  subagentsPath,
+  subagentsRoute,
+} from '../public/subagents.js';
 
 const child = (id, state, since, changes = {}) => ({
   id,
@@ -22,19 +28,23 @@ const ids = (agents) => agents.map((agent) => agent.id);
 const page = (agents, next = null) => ({ agents, next });
 
 test('the Subagents page has an address of its own below its agent', () => {
-  assert.equal(subagentsRoute('#agent/42/subagents'), '42');
-  assert.equal(
-    subagentsRoute('#agent/340282366920938463463374607431768211455/subagents'),
-    '340282366920938463463374607431768211455',
-  );
-  for (const hash of [
-    '#agent/42',
-    '#agent/42/subagents/',
-    '#agent/42/subagents?call=a',
-    '#agent/x/subagents',
-    '#subagents',
-  ])
+  assert.deepEqual(subagentsRoute('#agent/42/subagents'), { id: '42', call: null });
+  assert.deepEqual(subagentsRoute('#agent/340282366920938463463374607431768211455/subagents'), {
+    id: '340282366920938463463374607431768211455',
+    call: null,
+  });
+  for (const hash of ['#agent/42', '#agent/42/subagents/', '#agent/x/subagents', '#subagents'])
     assert.equal(subagentsRoute(hash), null);
+});
+
+test('a page of one call’s subagents adds the call to the address', () => {
+  const call = 'old:call/1 & more';
+  assert.equal(subagentsPath('42'), '#agent/42/subagents');
+  assert.equal(subagentsPath('42', call), '#agent/42/subagents?call=old%3Acall%2F1%20%26%20more');
+  assert.deepEqual(subagentsRoute(subagentsPath('42', call)), { id: '42', call });
+  // Fleet reads an empty call as one that created no agents, not as no call at all.
+  assert.deepEqual(subagentsRoute('#agent/42/subagents?call='), { id: '42', call: '' });
+  assert.equal(new ChildPages('42', '').next('live').path.includes('&call=&'), true);
 });
 
 test('a subagent reads as working, idle or ended, with the time in that state', () => {
@@ -75,15 +85,25 @@ test('a stalled subagent keeps Trace’s wording', () => {
   assert.deepEqual([below.dot, below.label, below.reason], ['stalled', '3 subagents stalled', '']);
 });
 
-test('the way to subagents shows once one is found or arrives', () => {
+test('the way to subagents shows once one is found, counted or arrives', () => {
   const agents = [
     child('2', 'idle', 1),
     { ...child('3', 'idle', 1), parent: { agent: '2', call: 'b' } },
   ];
-  assert.equal(hasSubagents('1', false, agents), true);
-  assert.equal(hasSubagents('2', false, agents), true);
-  assert.equal(hasSubagents('3', false, agents), false);
-  assert.equal(hasSubagents('3', true, []), true);
+  const none = new Conversation().subagents;
+  assert.equal(hasSubagents('1', false, agents, none), true);
+  assert.equal(hasSubagents('2', false, agents, none), true);
+  assert.equal(hasSubagents('3', false, agents, none), false);
+  assert.equal(hasSubagents('3', true, [], none), true);
+
+  // An earlier page of history can be the first to count one.
+  const log = new Conversation();
+  const call = { type: 'tool_call', id: 'a', tool: 'delegate', is_async: false, input: {} };
+  const response = { status: 'settled', cursor: '1', payload: { type: 'model_response', output: [call] } };
+  log.eventPage([response], '5');
+  assert.equal(hasSubagents('3', false, [], log.subagents), false);
+  log.eventPage([{ ...response, subagents: { a: 1 } }], '6', '2');
+  assert.equal(hasSubagents('3', false, [], log.subagents), true);
 });
 
 test('Live lists working subagents and then idle ones, newest first, and Ended the rest', () => {
@@ -204,4 +224,34 @@ test('after a reconnect, pages are read again as far as they went', () => {
   assert.equal(after.reaches(before, 'live'), false);
   after.page('idle', page([agents[3]]));
   assert.equal(after.reaches(before, 'live'), true);
+});
+
+test('a page of one call’s subagents reads and lists only those the call created', () => {
+  const list = new AgentList();
+  const scoped = (id, state, since, version = '1') =>
+    child(id, state, since, { version, parent: { agent: '1', call: 'old:call/1' } });
+  const pages = new ChildPages('1', 'old:call/1');
+  assert.equal(
+    pages.next('live').path,
+    '/agents?parent=1&call=old%3Acall%2F1&state=working&direction=backward&limit=100',
+  );
+  const first = page([scoped('2', 'working', 30)], 'working:30:2');
+  list.page(first);
+  pages.page('working', first);
+  assert.equal(
+    pages.next('live').path,
+    '/agents?parent=1&call=old%3Acall%2F1&state=working&direction=backward&limit=100&from=working%3A30%3A2',
+  );
+  const rows = (view) => ids(pages.rows(view, list.agents.values()));
+  assert.deepEqual(rows('live'), ['2']);
+
+  // The agent's other subagents share the collection and stay off the page.
+  list.update({ agents: [child('3', 'working', 40), scoped('4', 'working', 50)] }, '2');
+  assert.deepEqual(rows('live'), ['4', '2']);
+  pages.page('working', page([]));
+  pages.page('idle', page([]));
+  pages.page('ended', page([]));
+  list.update({ agents: [scoped('2', 'ended', 60, '2'), child('5', 'ended', 70)] }, '3');
+  assert.deepEqual(rows('live'), ['4']);
+  assert.deepEqual(rows('ended'), ['2']);
 });
