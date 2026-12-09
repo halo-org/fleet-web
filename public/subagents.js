@@ -5,9 +5,19 @@ const states = { working: 'Working', idle: 'Idle', ended: 'Ended' };
 /** The states each view of the Subagents page lists, in the order it lists them. */
 export const views = { live: ['working', 'idle'], ended: ['ended'] };
 
-/** The agent whose Subagents page `hash` addresses, or null. */
+/**
+ * The Subagents page `hash` addresses: an agent's `id`, and the `call` it is scoped to or null
+ * for all of the agent's subagents. Null for any other address.
+ */
 export function subagentsRoute(hash) {
-  return /^#agent\/(\d{1,39})\/subagents$/.exec(hash)?.[1] ?? null;
+  const match = /^#agent\/(\d{1,39})\/subagents(?:\?(.*))?$/.exec(hash);
+  if (!match) return null;
+  return { id: match[1], call: new URLSearchParams(match[2]).get('call') };
+}
+
+/** The address of agent `id`'s Subagents page, or of the subagents its call `call` created. */
+export function subagentsPath(id, call = null) {
+  return `#agent/${id}/subagents${call === null ? '' : `?call=${encodeURIComponent(call)}`}`;
 }
 
 /** A subagent's state: working or idle while its creating call runs, then ended for good. */
@@ -36,9 +46,16 @@ export function childStatus(agent, clock) {
   };
 }
 
-/** Whether to offer an agent's Subagents page: one was found when it opened, or arrived since. */
-export function hasSubagents(id, found, agents) {
-  return found || agents.some((agent) => agent.parent?.agent === id);
+/**
+ * Whether to offer an agent's Subagents page: one was found when it opened, one of its calls
+ * counts one in `counts`, or one arrived since.
+ */
+export function hasSubagents(id, found, agents, counts) {
+  return (
+    found ||
+    counts.values().length > 0 ||
+    agents.some((agent) => agent.parent?.agent === id)
+  );
 }
 
 // Decimal strings without leading zeros, compared as numbers without parsing thousands of them.
@@ -57,7 +74,8 @@ export function newestFirst(a, b) {
 }
 
 /**
- * The pages of one agent's subagents loaded so far, by state. Each view lists a continuous run
+ * The pages of one agent's subagents loaded so far, by state, or of those one of its calls
+ * created. Each view lists a continuous run
  * of Fleet's order: a state's agents from its newest to the oldest page loaded, and the next
  * state only once the one before it is complete. Agents that enter a state are its newest, so
  * they join at once. Summaries come from the agent list, merged by version, so an older page
@@ -68,8 +86,16 @@ export class ChildPages {
   // once complete. `oldest` is the oldest agent loaded.
   sections = { working: {}, idle: {}, ended: {} };
 
-  constructor(parent) {
+  constructor(parent, call = null) {
     this.parent = parent;
+    this.call = call;
+  }
+
+  /** Whether `agent` is one of the subagents these pages list. */
+  lists(agent) {
+    return (
+      agent.parent?.agent === this.parent && (this.call === null || agent.parent.call === this.call)
+    );
   }
 
   /** The request for a view's next page, or null when it is complete. */
@@ -77,10 +103,11 @@ export class ChildPages {
     for (const state of views[view]) {
       const { next } = this.sections[state];
       if (next === null) continue;
+      const call = this.call === null ? '' : `&call=${encodeURIComponent(this.call)}`;
       const from = next === undefined ? '' : `&from=${encodeURIComponent(next)}`;
       return {
         state,
-        path: `/agents?parent=${this.parent}&state=${state}&direction=backward&limit=100${from}`,
+        path: `/agents?parent=${this.parent}${call}&state=${state}&direction=backward&limit=100${from}`,
       };
     }
     return null;
@@ -115,7 +142,7 @@ export class ChildPages {
 
   /** The view's agents among the current summaries in `agents`. */
   rows(view, agents) {
-    const children = agents.filter((agent) => agent.parent?.agent === this.parent);
+    const children = agents.filter((agent) => this.lists(agent));
     const rows = [];
     for (const state of views[view]) {
       const { next, oldest } = this.sections[state];

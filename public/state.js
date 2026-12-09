@@ -107,6 +107,9 @@ export class Conversation {
   events = new VersionedMap();
   messages = new VersionedMap();
   tools = new VersionedMap();
+  // How many agents each call has created, read at the highest revision. Unlike `tools`, it
+  // keeps resolved calls, whose counts are final.
+  subagents = new VersionedMap();
   metadata = null;
   activity = { turn: 'idle', interrupt_pending: false, interrupt_includes_async_tool_calls: false };
   metadataRevision = '0';
@@ -116,13 +119,27 @@ export class Conversation {
   previewBlock = null;
 
   eventPage(events, revision, until = null) {
-    for (const event of events)
+    for (const event of events) {
       this.events.set(event.cursor, event.status === 'deleted' ? null : event, revision);
+      if (event.status === 'deleted' || event.payload.type !== 'model_response') continue;
+      const counts = event.subagents ?? {};
+      for (const block of event.payload.output ?? []) {
+        if (block.type !== 'tool_call') continue;
+        const count = Object.hasOwn(counts, block.id) ? counts[block.id] : 0;
+        this.subagents.set(block.id, count, revision);
+      }
+    }
     const oldest = events.length
       ? events.reduce((a, b) => (compare(a.cursor, b.cursor) <= 0 ? a : b)).cursor
       : '0';
     this.ranges.push({ from: oldest, until, revision });
     this.discardCommittedPreview();
+  }
+
+  /** A read of the pending tool calls. */
+  toolCallPage(tools, revision) {
+    this.tools.snapshot(tools, revision);
+    for (const tool of tools) this.subagents.set(tool.id, tool.subagents || 0, revision);
   }
 
   update(data, revision) {
@@ -139,6 +156,7 @@ export class Conversation {
     }
     for (const tool of data.tool_calls || []) {
       this.tools.set(tool.id, tool.status === 'pending' ? tool : null, revision);
+      this.subagents.set(tool.id, tool.subagents || 0, revision);
     }
     for (const event of data.events || []) {
       if (

@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
   traceRows,
   backgroundCalls,
+  callName,
   inputSummary,
   outputSummary,
 } from '../public/trace.js';
@@ -172,7 +174,7 @@ test('pending calls show a stop of their own or of the turn', () => {
     { ...pending('c', true), interrupt_pending: true },
   ];
   const statuses = (activity) =>
-    traceRows(events, tools, null, [], activity).map((row) => row.status);
+    traceRows(events, tools, null, undefined, activity).map((row) => row.status);
 
   assert.deepEqual(statuses(), ['pending', 'pending', 'stopping']);
   assert.deepEqual(statuses({ interrupt_pending: true }), ['stopping', 'pending', 'stopping']);
@@ -210,7 +212,9 @@ test('detached calls run in the background with their interim output until their
     output: { is_error: false, content: [text('Running in the background as task 7.')] },
   });
   const events = [response('1', [call('a')]), detach, response('3', [text('Waiting')]), end('4')];
-  const running = traceRows(events, [pending('a', true)], null, [], { interrupt_pending: true });
+  const running = traceRows(events, [pending('a', true)], null, undefined, {
+    interrupt_pending: true,
+  });
 
   assert.deepEqual(
     running.map((row) => row.kind),
@@ -283,17 +287,30 @@ test('background calls leave as soon as the server or a loaded result resolves t
   assert.deepEqual(backgroundCalls(events, []), []);
 });
 
-test('background calls carry the agents they created, by creating call', () => {
-  const children = [
-    { id: '12', parent: { agent: '1', call: 'a' } },
-    { id: '9', parent: { agent: '1', call: 'a' } },
-    { id: '13', parent: { agent: '1', call: 'other' } },
-  ];
-  const [running] = backgroundCalls([], [pending('a', true)], children);
-  assert.deepEqual(
-    running.children.map((agent) => agent.id),
-    ['9', '12'],
+test('background calls carry their subagent counts, including calls outside loaded history', () => {
+  const log = new Conversation();
+  log.eventPage(
+    [{ ...response('5', [call('a', { title: 'Review auth' }, true)]), subagents: { a: 3 } }],
+    '20',
   );
+  log.toolCallPage(
+    [
+      { ...pending('a', true), subagents: 2 },
+      { ...pending('old', true), subagents: 1 },
+      { ...pending('idle', true), subagents: 0 },
+    ],
+    '19',
+  );
+  const calls = () => backgroundCalls(log.orderedEvents(), log.tools.values(), log.subagents);
+  assert.deepEqual(calls(), [
+    { id: 'idle', name: 'read', summary: '', loaded: false, subagents: 0 },
+    { id: 'old', name: 'read', summary: '', loaded: false, subagents: 1 },
+    { id: 'a', name: 'read', summary: 'Review auth', loaded: true, subagents: 3 },
+  ]);
+
+  log.update({ tool_calls: [{ ...pending('old', true), subagents: 2 }] }, '21');
+  assert.equal(calls().find((call) => call.id === 'old').subagents, 2);
+  assert.equal(backgroundCalls([], [pending('a', true)])[0].subagents, 0);
 });
 
 test('compaction does not replay retained inputs or pending calls as new activity', () => {
@@ -472,70 +489,91 @@ test('result summaries support text, structured-only, empty, and error output', 
   assert.equal(outputSummary({ content: [], is_error: true }), 'Tool returned an error');
 });
 
-test('agents are attached by their creating call, regardless of tool names or results', () => {
-  const children = [
-    { id: '2', title: 'Check auth', parent: { agent: '1', call: 'a' } },
-    { id: '3', title: 'Check queries', parent: { agent: '1', call: 'a' } },
-    { id: '4', title: 'Review', parent: { agent: '1', call: 'b' } },
-  ];
+test('calls show how many agents they created, by call ID, whatever the tool or result', () => {
   const rows = traceRows(
-    [response('1', [call('a'), call('b')]), result('2', 'b')],
+    [response('1', [call('a'), call('b'), call('c')]), result('2', 'b')],
     [pending('a')],
     null,
-    children,
+    new Map([
+      ['a', 2],
+      ['b', 1],
+    ]),
   );
-
-  assert.deepEqual(rows[0].children, children.slice(0, 2));
-  assert.equal(rows[0].status, 'pending');
-  assert.deepEqual(rows[1].children, children.slice(2));
-  assert.equal(rows[1].status, 'complete');
-  assert.equal(children[0].parent.call, 'a');
-});
-
-test('agents from finished calls outside loaded history wait for their calls to load', () => {
-  const finished = { id: '2', parent: { agent: '1', call: 'old:call/1' } };
-  const running = { id: '3', parent: { agent: '1', call: 'b' } };
-  const latest = [end('9')];
-
-  const rows = traceRows(latest, [pending('b')], null, [finished, running]);
   assert.deepEqual(
-    rows.map((row) => [row.key, row.status]),
+    rows.map((row) => [row.key, row.status, row.subagents]),
     [
-      ['event:9', undefined],
-      ['tool:b', 'pending'],
+      ['tool:a', 'pending', 2],
+      ['tool:b', 'complete', 1],
+      ['tool:c', 'unavailable', 0],
     ],
   );
-  assert.deepEqual(rows[1].children, [running]);
+});
 
-  const loaded = traceRows(
-    [response('1', [call('old:call/1')]), result('2', 'old:call/1'), ...latest],
-    [pending('b')],
-    null,
-    [finished, running],
+test('a running call outside the loaded history keeps its count, and earlier calls bring theirs', () => {
+  const log = new Conversation();
+  log.eventPage([end('9')], '20');
+  log.toolCallPage([{ ...pending('b'), subagents: 1 }], '20');
+  const rows = () =>
+    traceRows(log.orderedEvents(), log.tools.values(), null, log.subagents).map((row) => [
+      row.key,
+      row.status,
+      row.subagents,
+    ]);
+  assert.deepEqual(rows(), [
+    ['event:9', undefined, undefined],
+    ['tool:b', 'pending', 1],
+  ]);
+
+  log.eventPage(
+    [
+      { ...response('1', [call('old:call/1')]), subagents: { 'old:call/1': 4 } },
+      result('2', 'old:call/1'),
+    ],
+    '21',
+    '9',
   );
-  assert.equal(loaded[0].key, 'tool:old:call/1');
-  assert.equal(loaded[0].status, 'complete');
-  assert.deepEqual(loaded[0].children, [finished]);
+  assert.deepEqual(rows(), [
+    ['tool:old:call/1', 'complete', 4],
+    ['event:9', undefined, undefined],
+    ['tool:b', 'pending', 1],
+  ]);
 });
 
-test('a child update arriving ahead of the committed call does not obscure its preview', () => {
-  const child = { id: '2', parent: { agent: '1', call: 'a' } };
-  const rows = traceRows([], [], preview('1', [{ index: 0, ...call('a') }]), [child]);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].status, 'generating');
-  assert.deepEqual(rows[0].children, [child]);
-});
-
-test('tool input and structured output do not invent child associations for resumed agents', () => {
+test('tool input and structured output do not invent counts for resumed agents', () => {
   const output = result('3', 'resume');
   output.payload.output.structured_content = { agent: '2' };
-  const child = { id: '2', parent: { agent: '1', call: 'create' } };
   const rows = traceRows(
     [response('1', [call('create'), call('resume', { agent: '2' })]), output],
     [],
     null,
-    [child],
+    new Map([['create', 1]]),
   );
-  assert.deepEqual(rows[0].children, [child]);
-  assert.deepEqual(rows[1].children, []);
+  assert.deepEqual(
+    rows.map((row) => row.subagents),
+    [1, 0],
+  );
+});
+
+test('a call is named by its tool and arguments, or its tool alone while it runs unloaded', () => {
+  const events = [response('1', [{ ...call('a', { title: 'Review auth' }), toolkit: 'agents' }])];
+  const tools = [{ ...pending('b', true), toolkit: 'agents', tool: 'delegate' }];
+  assert.deepEqual(callName(events, tools, 'a'), { name: 'agents · read', summary: 'Review auth' });
+  assert.deepEqual(callName(events, tools, 'b'), { name: 'agents · delegate', summary: '' });
+  assert.equal(callName(events, tools, 'c'), null);
+});
+
+// The app needs a browser to run, so this reads its source: a call's count comes with the
+// conversation, and only the stalled search reads every page of an agent's children.
+test('opening an agent or Trace reads no subagents beyond one that offers their page', async () => {
+  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  const body = (name) => {
+    const start = app.indexOf(`function ${name}(`);
+    return app.slice(start, app.indexOf('\n}\n', start));
+  };
+  const [probe, pages, ...others] = app.match(/`\/agents\?parent=[^`]*`/g);
+  assert.deepEqual(others, []);
+  assert.match(probe, /&limit=1`$/);
+  assert.ok(body('readChildren').includes(pages));
+  assert.equal(app.match(/\breadChildren\(/g).length, 2);
+  assert.match(body('searchStalled'), /\breadChildren\(/);
 });
