@@ -1311,6 +1311,9 @@ pre {
   height: 32px;
   color: inherit;
 }
+.message-actions:empty {
+  height: 32px;
+}
 @media (hover: hover) {
   .message-actions {
     opacity: 0;
@@ -1665,6 +1668,11 @@ summary.trace-line:active,
   height: 1px;
   background: var(--line);
 }
+/* The response in progress gives way to the messages that answer it, so the browser does not keep
+   the reader's place by it. */
+#preview {
+  overflow-anchor: none;
+}
 .turn-fold {
   margin-bottom: 16px;
 }
@@ -1726,10 +1734,6 @@ summary.trace-line:active,
 }
 .turn-fold.collapsing > .turn-fold-summary {
   pointer-events: none;
-}
-/* Text that showed above its reply had no actions under it. */
-.turn-fold.collapsing [data-part] .message-actions {
-  display: none;
 }
 .working-indicator,
 .background-hint {

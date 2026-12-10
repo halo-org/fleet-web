@@ -85,18 +85,23 @@ test('a completed turn folds the messages before its final reply', () => {
   assert.deepEqual(items.filter((item) => item.fold).map((item) => item.fold), ['4', '7']);
 });
 
-test('the final response folds the text before its reply', () => {
+test('each run of text in a response is a message, and the last of a turn stays', () => {
   const search = { type: 'provider_tool_call', call_id: 's', name: 'web_search' };
   const text = (text) => ({ type: 'text', text });
   const output = [search, text('Search 1.'), search, text('Search 2.'), search, text('Found it.')];
   const response = { cursor: '2', payload: { type: 'model_response', output } };
   const [, fold, reply] = chatItems([input('1'), response, turnEnd('3')]);
-  const texts = (event) => event.payload.output.filter((block) => block.type === 'text');
+  const texts = (event) => event.payload.output.map((block) => block.text);
   assert.equal(fold.fold, '2');
   assert.deepEqual(fold.events.map((event) => [event.part, texts(event)]), [
-    ['earlier', [text('Search 1.'), text('Search 2.')]],
+    [undefined, ['Search 1.']],
+    [1, ['Search 2.']],
   ]);
-  assert.deepEqual([reply.part, texts(reply)], [undefined, [text('Found it.')]]);
+  assert.deepEqual([reply.part, texts(reply)], [2, ['Found it.']]);
+
+  // A run with nothing to show is not the reply.
+  const empty = { ...response, payload: { ...response.payload, output: [...output, search, text('')] } };
+  assert.deepEqual(chatItems([input('1'), empty, turnEnd('3')]).at(-2), reply);
 });
 
 test('events before the loaded history belong to no turn', () => {
@@ -113,5 +118,5 @@ test('turns that did not complete with a shown reply keep their messages', () =>
   image.payload.output.content.push({ type: 'image', blob_id: 'not-a-blob' });
   const unshown = [input('1'), image, reply('3', 'Done.'), turnEnd('4')];
   for (const events of [working, interrupted, blank, unshown])
-    assert.deepEqual(chatItems(events), events);
+    assert.ok(chatItems(events).every((item) => !item.fold));
 });

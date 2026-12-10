@@ -280,14 +280,16 @@ function assistantMessage(output, streaming = false) {
     }
   }
   if (!hasContent) return null;
-  if (!streaming) {
-    element.copyText = output
+  // A response in progress keeps room for the actions it will have, so nothing moves.
+  if (streaming) element.append(node('div', 'message-actions'));
+  else {
+    const text = output
       .filter((block) => block.type === 'text')
       .map((block) => block.text)
       .join('\n\n');
-    if (element.copyText) {
+    if (text) {
       const actions = node('div', 'message-actions');
-      actions.append(copyButton(() => element.copyText, 'Copy response'));
+      actions.append(copyButton(text, 'Copy response'));
       element.append(actions);
     }
   }
@@ -311,75 +313,85 @@ function isUpdate(event) {
   return payload.type === 'tool_result' && payload.output.content.some(isImage);
 }
 
-const isText = (block) => block.type === 'text';
-
-/**
- * A final response split before its reply: the last run of text in its output. What the model
- * wrote before that, between tools it ran itself, comes first as a part of its own. Null when
- * nothing shown comes before the reply.
- */
-function splitReply(event) {
-  const output = event.payload.output;
-  let start = output.findLastIndex((block) => isText(block) && block.text?.trim());
-  while (start > 0 && isText(output[start - 1])) start--;
-  const earlier = output.slice(0, start);
-  if (!hasText(earlier)) return null;
-  const shown = earlier.filter((block) => isText(block) && block.text).length;
-  return [
-    { ...event, part: 'earlier', payload: { ...event.payload, output: earlier } },
-    { ...event, after: shown, payload: { ...event.payload, output: output.slice(start) } },
-  ];
+/** The runs of text in `output`: text blocks that follow one another, apart from other blocks. */
+export function textRuns(output) {
+  const runs = [];
+  let run = null;
+  for (const block of output) {
+    if (block.type !== 'text') run = null;
+    else if (run) run.push(block);
+    else runs.push((run = [block]));
+  }
+  return runs;
 }
 
-function turnItems(turn) {
+const runText = (run) => run.map((block) => block.text).join('\n\n');
+
+/** Whether a run of text has any text, which tests use in place of rendering it. */
+const hasRunText = (run) => !!runText(run).trim();
+
+/**
+ * The messages of `event`. A response shows each run of text between tools the model ran itself,
+ * for which `shows` is true, as a message of its own. A run after the first is a `part` of the
+ * response, keyed by its index.
+ */
+function messages(event, shows) {
+  if (event.payload.type !== 'model_response') return [event];
+  const runs = textRuns(event.payload.output);
+  const shown = runs.flatMap((run, index) => (shows(run) ? [index] : []));
+  if (runs.length === 1 && shown.length === 1) return [event];
+  return shown.map((index) => ({
+    ...event,
+    ...(index && { part: index }),
+    payload: { ...event.payload, output: runs[index] },
+  }));
+}
+
+function turnItems(turn, shows) {
   const end = turn.at(-1);
-  const final = turn.findLastIndex((event) => event.payload.type === 'model_response');
-  if (end?.payload.reason !== 'completed' || final < 0 || !isUpdate(turn[final])) return turn;
-  const [earlier, reply] = splitReply(turn[final]) ?? [null, turn[final]];
-  const items = [];
+  const items = turn.flatMap((event) => messages(event, shows));
+  const response = turn.findLast((event) => event.payload.type === 'model_response');
+  const final = items.findLastIndex((item) => item.cursor === response?.cursor);
+  if (end?.payload.reason !== 'completed' || final < 0 || !isUpdate(items[final])) return items;
+  const folded = [];
   let run = [];
   const close = (key) => {
-    if (run.some(isUpdate)) items.push({ fold: key, events: run });
-    else items.push(...run);
+    if (run.some(isUpdate)) folded.push({ fold: key, events: run });
+    else folded.push(...run);
     run = [];
   };
-  turn.forEach((event, index) => {
-    if (index > final) items.push(event);
-    else if (index < final && !['input', 'compaction'].includes(event.payload.type))
-      run.push(event);
-    else if (index < final) {
-      close(event.cursor);
-      items.push(event);
-    } else {
-      if (earlier) run.push(earlier);
-      close(event.cursor);
-      items.push(reply);
+  items.forEach((item, index) => {
+    if (index > final) folded.push(item);
+    else if (index < final && !['input', 'compaction'].includes(item.payload.type)) run.push(item);
+    else {
+      close(item.cursor);
+      folded.push(item);
     }
   });
-  return items;
+  return folded;
 }
 
 /**
- * What chat shows for `events`, in order: events, and folds of the agent's messages before
- * the final reply of a completed turn, including the text of the final response before its
- * reply. Messages from the user and compaction markers stay out of folds. A fold is keyed by
- * the cursor of the event after it. Events before `from`, the start of the history loaded in
- * pages, arrived alone and belong to no known turn.
+ * What chat shows for `events`, in order: messages, and folds of the agent's messages before
+ * the final reply of a completed turn, its last run of text. Messages from the user and
+ * compaction markers stay out of folds. A fold is keyed by the cursor of the event after it.
+ * Events before `from`, the start of the history loaded in pages, arrived alone and belong to
+ * no known turn. `shows` says whether a run of text shows anything.
  */
-export function chatItems(events, from = '0') {
+export function chatItems(events, from = '0', shows = hasRunText) {
   const items = [];
   let turn = [];
   for (const event of events) {
     if (compare(event.cursor, from) < 0) {
-      items.push(event);
+      items.push(...messages(event, shows));
       continue;
     }
     turn.push(event);
     if (event.payload.type !== 'turn_end') continue;
-    items.push(...turnItems(turn));
+    items.push(...turnItems(turn, shows));
     turn = [];
   }
-  return [...items, ...turn];
+  return [...items, ...turn.flatMap((event) => messages(event, shows))];
 }
 
 function renderEvent(event) {
@@ -440,32 +452,18 @@ function arrange(parent, elements) {
 
 const keyOf = (event) => (event.part ? `${event.cursor}:${event.part}` : event.cursor);
 
-/**
- * Where the text before a reply showed while the whole response did, in `element`: its top, and
- * where the reply began. Null when it does not show.
- */
-function earlierBounds(element, earlier) {
-  const box = element?.getBoundingClientRect();
-  const shown = earlier.payload.output.filter((block) => isText(block) && block.text).length;
-  const reply = element?.querySelectorAll(':scope > .markdown')[shown];
-  return box?.height && reply ? { top: box.top, bottom: reply.getBoundingClientRect().top } : null;
-}
+// Whether runs of text show anything once rendered and sanitized, by their text.
+const showing = new Map();
 
-/**
- * Takes the text before the reply out of `element`, which showed the whole response, so that
- * selections and focus in the reply stay. False when it does not show that response.
- */
-function keepReply(element, reply) {
-  const blocks = [...element.querySelectorAll(':scope > .markdown')];
-  const texts = reply.payload.output.filter((block) => isText(block) && block.text);
-  if (element.dataset.part || blocks.length !== reply.after + texts.length) return false;
-  return () => {
-    for (const block of blocks.slice(0, reply.after)) block.remove();
-    element.copyText = reply.payload.output
-      .filter(isText)
-      .map((block) => block.text)
-      .join('\n\n');
-  };
+function shows(run) {
+  const text = runText(run);
+  if (!text.trim()) return false;
+  if (!/[!<]/.test(text)) return true;
+  if (!showing.has(text)) {
+    if (showing.size >= 500) showing.delete(showing.keys().next().value);
+    showing.set(text, !!markdown(text).textContent.trim());
+  }
+  return showing.get(text);
 }
 
 /**
@@ -473,9 +471,8 @@ function keepReply(element, reply) {
  * the keys of open folds, and `from` is where the history loaded in pages starts. With `live`,
  * messages added at the end of a conversation already on screen rise into place. History,
  * earlier pages and messages that replace what was shown appear at once. A fold waits while
- * `reading` says the reader is on one of its messages, given their bounds in the viewport, and
- * its final response stays whole. `preview` holds the response in progress, which the newest
- * final response replaces.
+ * `reading` says the reader is on one of its messages, given their bounds in the viewport.
+ * `preview` holds the messages of the response in progress, which the newest response replaces.
  *
  * Returns the folds that formed around messages on screen, with the `top` they had in the
  * viewport and the `bottom` the fold keeps, so that what follows stays where it was.
@@ -499,41 +496,36 @@ export function renderEvents(
       for (const message of element.body.children) old.set(message.dataset.key, message);
     }
   }
-  const newest = events.findLast((event) => event.payload.type === 'model_response')?.cursor;
-  // Changes to elements already on screen wait until everything has been measured.
-  const changes = [];
+  // The response that answers the one in progress showed its messages in progress, matched
+  // from the last.
+  const streamed = new Map();
+  const newest = events.findLast((event) => event.payload.type === 'model_response');
+  if (newest && preview?.dataset.after && compare(newest.cursor, preview.dataset.after) > 0) {
+    const parts = messages(newest, shows);
+    const count = Math.min(parts.length, preview.childElementCount);
+    const shown = [...preview.children].slice(-count);
+    parts.slice(-count).forEach((part, index) => streamed.set(keyOf(part), shown[index]));
+  }
   const shown = (event) => {
     const key = keyOf(event);
     const signature = JSON.stringify(event);
     const element = old.get(key);
     if (element?.signature === signature) return element;
-    const change = event.after && element && keepReply(element, event);
-    if (change) {
-      changes.push(change);
-      element.signature = signature;
-      return element;
-    }
     const created = renderEvent(event);
-    if (!created || (event.part && !created.textContent.trim())) return null;
+    if (!created) return null;
     created.signature = signature;
     created.dataset.key = key;
     created.dataset.cursor = event.cursor;
-    if (event.part) created.dataset.part = event.part;
     created.known = !!element;
     return created;
   };
+  // Everything is measured before anything moves.
   const elements = [];
   const folds = [];
   const formed = [];
-  const split = [];
-  // Final responses that stay whole while the reader is on their messages.
-  const whole = new Set();
-  for (const item of chatItems(events, from)) {
+  for (const item of chatItems(events, from, shows)) {
     if (!item.fold) {
-      const event = whole.has(item.cursor)
-        ? events.find(({ cursor }) => cursor === item.cursor)
-        : item;
-      const element = shown(event);
+      const element = shown(item);
       if (element) elements.push(element);
       continue;
     }
@@ -541,32 +533,28 @@ export function renderEvents(
     if (!messages.length) continue;
     let fold = oldFolds.get(item.fold);
     if (!fold) {
-      const onScreen = messages.filter((message) => message.parentElement === container);
-      // The final response's earlier text first showed with its reply, in progress or whole.
-      const earlier = item.events.find((event) => event.part && !old.has(keyOf(event)));
-      const shownWhole =
-        earlier &&
-        (old.get(earlier.cursor) ??
-          (earlier.cursor === newest ? preview?.firstElementChild : undefined));
-      const bounds = shownWhole && earlierBounds(shownWhole, earlier);
-      const read = onScreen.map((message) => message.getBoundingClientRect());
-      if ([...read, ...(bounds ? [bounds] : [])].some((box) => reading?.(box))) {
-        const parts = item.events.filter((event) => event.part);
-        for (const part of parts) whole.add(part.cursor);
-        elements.push(...messages.filter((message) => !message.dataset.part));
+      const onScreen = messages
+        .map((message) =>
+          message.parentElement === container ? message : streamed.get(message.dataset.key),
+        )
+        .filter(Boolean);
+      const bounds = onScreen.map((message) => message.getBoundingClientRect());
+      if (bounds.some((box) => reading?.(box))) {
+        elements.push(...messages);
         continue;
       }
       fold = createFold(expanded);
       fold.dataset.fold = item.fold;
       fold.open = expanded.has(item.fold);
-      if (onScreen.length || bounds) {
-        const entry = {
+      if (onScreen.length) {
+        // What showed after the last message in progress keeps its place below the fold.
+        const next = !onScreen.at(-1).dataset.key && onScreen.at(-1).nextElementSibling;
+        formed.push({
           element: fold,
-          top: read[0]?.top ?? bounds.top,
-          bottom: bounds?.bottom ?? read.at(-1).bottom,
-        };
-        formed.push(entry);
-        if (bounds) split.push(entry);
+          top: bounds[0].top,
+          bottom: next ? next.getBoundingClientRect().top : bounds.at(-1).bottom,
+          margin: !!next,
+        });
       }
     }
     folds.push([fold, messages]);
@@ -579,25 +567,44 @@ export function renderEvents(
     fold.label.textContent = `${count} earlier ${count === 1 ? 'message' : 'messages'}`;
     arrange(fold.body, messages);
   }
-  for (const change of changes) change();
-  const known = (element) => old.has(element.dataset.key ?? element.dataset.cursor);
+  const known = (element) =>
+    element.dataset.fold
+      ? oldFolds.has(element.dataset.fold) ||
+        [...element.body.children].some((message) => old.has(message.dataset.key))
+      : old.has(element.dataset.key);
   const added = live && old.size ? elements.slice(elements.findLastIndex(known) + 1) : [];
   arrange(container, elements);
   for (const element of added) if (!element.known) enter(element);
-  // A reply that showed after the earlier text keeps its place below the fold.
-  for (const entry of split)
-    entry.bottom -= parseFloat(getComputedStyle(entry.element).marginBottom) || 0;
+  for (const entry of formed) {
+    if (entry.margin) entry.bottom -= parseFloat(getComputedStyle(entry.element).marginBottom) || 0;
+    delete entry.margin;
+  }
   return formed;
 }
 
+/**
+ * Draws the response in progress, a message for each run of its text that shows something. Runs
+ * that did not change keep their elements, and with them focus and selection.
+ */
 export function renderPreview(container, preview) {
   const signature = JSON.stringify(preview);
   if (container.signature === signature) return;
   container.signature = signature;
+  container.dataset.after = preview?.input_cursor ?? '';
   const output =
     preview?.status === 'streaming' && [...preview.output].sort((a, b) => a.index - b.index);
-  const message = output && assistantMessage(output, true);
-  container.replaceChildren(...(message ? [message] : []));
+  const runs = output ? textRuns(output).filter(shows) : [];
+  const old = [...container.children];
+  arrange(
+    container,
+    runs.map((run, index) => {
+      const signature = JSON.stringify(run);
+      if (old[index]?.signature === signature) return old[index];
+      const element = assistantMessage(run, true);
+      element.signature = signature;
+      return element;
+    }),
+  );
 }
 
 function tracePending(label, text) {
