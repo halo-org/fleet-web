@@ -3,8 +3,8 @@ import { needsAttention, stallStatus } from './stalled.js';
 
 const states = { working: 'Working', idle: 'Idle', ended: 'Ended' };
 
-/** The states each view of the Subagents page lists, in the order it lists them. */
-export const views = { live: ['working', 'idle'], ended: ['ended'] };
+// The Subagents page lists working subagents, then idle ones, then those that ended.
+const stateOrder = ['working', 'idle', 'ended'];
 
 /**
  * The Subagents page `hash` addresses: an agent's `id`, and the `call` it is scoped to or null
@@ -72,9 +72,9 @@ export function newestFirst(a, b) {
 
 /**
  * The pages of one agent's subagents loaded so far, by state, or of those one of its calls
- * created, with their summaries. Each view lists a continuous run of Fleet's order: a state's
- * agents from its newest to the oldest page loaded, and the next state only once the one before
- * it is complete. Agents that enter a state are its newest, so they join at once. Summaries from
+ * created, with their summaries. They list a continuous run of Fleet's order: a state's agents
+ * from its newest to the oldest page loaded, and the next state only once the one before it is
+ * complete. Agents that enter a state are its newest, so they join at once. Summaries from
  * pages and from the subscription are merged by version, so an older page can't undo a newer
  * update. Agents in `deleted` stay out.
  */
@@ -104,9 +104,9 @@ export class ChildPages {
     return `/agents/subscription?parent=${this.parent}${this.scope()}`;
   }
 
-  /** The request for a view's next page, or null when it is complete. */
-  next(view) {
-    for (const state of views[view]) {
+  /** The request for the next page, or null when every state is complete. */
+  next() {
+    for (const state of stateOrder) {
       const { next } = this.sections[state];
       if (next === null) continue;
       const from = next === undefined ? '' : `&from=${encodeURIComponent(next)}`;
@@ -145,20 +145,20 @@ export class ChildPages {
         this.agents.set(agent.id, agent, agent.version);
   }
 
-  /** Keeps only the summaries the views list, as for a page that is left. */
+  /** Keeps only the summaries listed, as for a page that is left. */
   trim() {
-    const listed = new Set([...this.rows('live'), ...this.rows('ended')].map((agent) => agent.id));
+    const listed = new Set(this.rows().map((agent) => agent.id));
     for (const id of [...this.agents.records.keys()])
       if (!listed.has(id)) this.agents.records.delete(id);
   }
 
-  started(view) {
-    return this.sections[views[view][0]].next !== undefined;
+  started() {
+    return this.sections[stateOrder[0]].next !== undefined;
   }
 
-  /** Whether these pages reach as far into a view as `other` did, as after a reconnect. */
-  reaches(other, view) {
-    for (const state of views[view]) {
+  /** Whether these pages reach as far as `other` did, as after a reconnect. */
+  reaches(other) {
+    for (const state of stateOrder) {
       const mine = this.sections[state];
       const theirs = other.sections[state];
       if (theirs.next === undefined) return true;
@@ -172,11 +172,11 @@ export class ChildPages {
     return true;
   }
 
-  /** The view's agents, as last reported. */
-  rows(view) {
+  /** The agents listed, as last reported. */
+  rows() {
     const children = this.agents.values().filter((agent) => !this.deleted.has(agent.id));
     const rows = [];
-    for (const state of views[view]) {
+    for (const state of stateOrder) {
       const { next, oldest } = this.sections[state];
       if (next === undefined) break;
       rows.push(

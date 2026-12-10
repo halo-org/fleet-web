@@ -1,12 +1,10 @@
 import { subscribe } from './api.js';
 import { node } from './render.js';
 import { compare } from './state.js';
-import { ChildPages, subagentsPath, views } from './subagents.js';
+import { ChildPages, childState, subagentsPath } from './subagents.js';
 import { renderAgentLinks } from './trace-render.js';
 
-const labels = { live: 'Live', ended: 'Ended' };
-const empty = { live: 'No live subagents', ended: 'No ended subagents' };
-// Each page as it was left, so Back returns to the same view, rows and place. An agent's page and
+// Each page as it was left, so Back returns to the same rows and place. An agent's page and
 // the pages scoped to its calls are kept apart.
 const screens = new Map();
 let screen = null;
@@ -26,34 +24,24 @@ export function openSubagents(container, id, scope, app) {
   elements.app = app;
   const call = scope?.call ?? null;
   const key = subagentsPath(id, call);
-  screen = screens.get(key) || {
-    key,
-    id,
-    call,
-    view: 'live',
-    goals: {},
-    places: {},
-  };
+  screen = screens.get(key) || { key, id, call, goal: null, place: null };
   screens.set(key, screen);
   describe(scope);
   screen.controller = new AbortController();
   // Subagents changed unseen while the page was away.
   reload(screen);
-  // Reloading the page keeps its view. The view chosen last on this agent's page wins otherwise.
-  screen.view = history.state?.subagentsView || screen.view;
-  keepView();
   render();
-  return restore(screen.places[screen.view]);
+  return restore(screen.place);
 }
 
 /** Leaves the page, keeping its place and the rows it listed for a return. */
 export function closeSubagents() {
   if (!screen) return;
-  screen.places[screen.view] = place();
+  screen.place = place();
   screen.opened = null;
   screen.controller.abort();
   screen.pages.trim();
-  for (const goal of Object.values(screen.goals)) goal.trim();
+  screen.goal?.trim();
   cancelAnimationFrame(frame);
   frame = null;
   screen = null;
@@ -67,8 +55,8 @@ export function forgetSubagents(id) {
 /** A subagent's summary as a Subagents page last listed it. */
 export function subagentSummary(id) {
   for (const saved of screens.values()) {
-    for (const pages of [saved.pages, ...Object.values(saved.goals)]) {
-      const agent = pages.agents.get(id);
+    for (const pages of [saved.pages, saved.goal]) {
+      const agent = pages?.agents.get(id);
       if (agent) return agent;
     }
   }
@@ -91,63 +79,33 @@ function build(container) {
   scope.summary = node('span', 'trace-summary');
   scope.append(scope.lead, ' ', scope.name, ' ', scope.summary);
   const all = node('a', 'text-button subagents-all', 'All subagents');
-  const tabs = node('div', 'subagents-tabs');
-  tabs.setAttribute('role', 'tablist');
-  tabs.setAttribute('aria-label', 'Subagents');
-  const panels = {};
-  for (const view of Object.keys(views)) {
-    const tab = node('button', 'subagents-tab', labels[view]);
-    tab.type = 'button';
-    tab.id = `subagents-${view}`;
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-controls', `subagents-${view}-panel`);
-    tab.onclick = () => choose(view);
-    tabs.append(tab);
-    const panel = node('div', 'subagents-panel');
-    panel.id = `subagents-${view}-panel`;
-    panel.setAttribute('role', 'tabpanel');
-    panel.setAttribute('aria-labelledby', tab.id);
-    panel.tab = tab;
-    panel.list = node('ul', 'trace-agent-list subagents-list');
-    panel.list.setAttribute('aria-label', `${labels[view]} subagents`);
-    panel.list.addEventListener('click', (event) => {
-      const agent = event.target.closest('a[data-agent]')?.dataset.agent;
-      if (agent && screen) screen.opened = agent;
-    });
-    panel.empty = node('p', 'subagents-empty');
-    panel.failure = node('div', 'view-notice subagents-failure');
-    panel.failure.setAttribute('role', 'alert');
-    const retry = node('button', '', 'Retry');
-    retry.type = 'button';
-    retry.onclick = () => retryView(view);
-    panel.failure.append(node('span', '', 'Could not load subagents.'), retry);
-    // Disabled only for assistive technology, so a key that pressed it keeps its focus.
-    panel.more = node('button', 'load-more', 'Load more');
-    panel.more.type = 'button';
-    panel.more.onclick = () => void load(view);
-    panel.append(panel.list, panel.empty, panel.failure, panel.more);
-    panels[view] = panel;
-  }
-  tabs.addEventListener('keydown', (event) => {
-    const order = Object.keys(views);
-    const index = order.indexOf(screen?.view);
-    const view = {
-      ArrowLeft: order.at(index - 1),
-      ArrowRight: order[(index + 1) % order.length],
-      Home: order[0],
-      End: order.at(-1),
-    }[event.key];
-    if (!view) return;
-    event.preventDefault();
-    choose(view);
-    panels[view].tab.focus();
-  });
   const bar = node('div', 'subagents-bar');
-  const controls = node('div', 'subagents-controls');
-  controls.append(tabs, all);
-  bar.append(scope, controls);
-  container.append(bar, ...Object.values(panels));
-  return { panels, scope, all };
+  bar.append(scope, all);
+  const live = node('ul', 'trace-agent-list subagents-list');
+  live.setAttribute('aria-label', 'Live subagents');
+  const heading = node('h2', 'subagents-heading', 'Ended');
+  heading.id = 'subagents-ended';
+  const ended = node('ul', 'trace-agent-list subagents-list');
+  ended.setAttribute('aria-labelledby', heading.id);
+  container.addEventListener('click', (event) => {
+    const agent = event.target.closest('a[data-agent]')?.dataset.agent;
+    if (agent && screen) screen.opened = agent;
+  });
+  const empty = node('p', 'subagents-empty');
+  const failure = node('div', 'view-notice subagents-failure');
+  failure.setAttribute('role', 'alert');
+  const retry = node('button', '', 'Retry');
+  retry.type = 'button';
+  retry.onclick = () => retryLoad();
+  failure.append(node('span', '', 'Could not load subagents.'), retry);
+  // Disabled only for assistive technology, so a key that pressed it keeps its focus.
+  const more = node('button', 'load-more', 'Load more');
+  more.type = 'button';
+  more.onclick = () => void load();
+  // Focus has somewhere to go when every row leaves.
+  container.tabIndex = -1;
+  container.append(bar, live, heading, ended, empty, failure, more);
+  return { container, bar, scope, all, live, heading, ended, empty, failure, more };
 }
 
 /**
@@ -156,7 +114,7 @@ function build(container) {
  */
 function describe(scope) {
   const line = elements.scope;
-  line.hidden = elements.all.hidden = !scope;
+  elements.bar.hidden = !scope;
   if (!scope) return;
   elements.all.href = subagentsPath(screen.id);
   line.lead.textContent = scope.name ? 'Created by' : 'Created by call';
@@ -166,33 +124,23 @@ function describe(scope) {
   line.title = line.textContent.replaceAll(/\s+/g, ' ').trim();
 }
 
-function choose(view) {
-  if (!screen || screen.view === view) return;
-  screen.places[screen.view] = place();
-  screen.view = view;
-  keepView();
-  render();
-  restore(screen.places[view]);
-}
-
-/** The view shown is kept in its history entry, so a reload shows it again. */
-function keepView() {
-  if (history.state?.subagentsView !== screen.view)
-    history.replaceState({ ...history.state, subagentsView: screen.view }, '');
+/** The rows listed, live ones first. */
+function listed() {
+  return [...elements.live.children, ...elements.ended.children];
 }
 
 function link(id) {
-  return elements.panels[screen.view].list.querySelector(`a[data-agent="${id}"]`);
+  return elements.container.querySelector(`a[data-agent="${id}"]`);
 }
 
-/** Where the reader is in the view: a row on screen, or the one last opened, and its offset. */
+/** Where the reader is: a row on screen, or the one last opened, and its offset. */
 function place() {
   const { scrollArea } = elements.app;
-  const list = elements.panels[screen.view].list;
   const row =
     (screen.opened && link(screen.opened)?.parentElement) ||
-    visibleRows(list, scrollArea).find(({ top }) => top >= scrollArea.getBoundingClientRect().top)
-      ?.element;
+    visibleRows(listed(), scrollArea).find(
+      ({ top }) => top >= scrollArea.getBoundingClientRect().top,
+    )?.element;
   return {
     top: scrollArea.scrollTop,
     row: row?.dataset.id,
@@ -205,8 +153,7 @@ function place() {
 function restore(saved) {
   const { scrollArea } = elements.app;
   scrollArea.scrollTop = saved?.top || 0;
-  const list = elements.panels[screen.view].list;
-  const row = saved?.row && list.querySelector(`li[data-id="${saved.row}"]`);
+  const row = saved?.row && elements.container.querySelector(`li[data-id="${saved.row}"]`);
   if (row)
     scrollArea.scrollTop +=
       row.getBoundingClientRect().top - scrollArea.getBoundingClientRect().top - saved.offset;
@@ -217,46 +164,47 @@ function restore(saved) {
 }
 
 /**
- * Loads a view's next page, and the first of the next state when that one completes. After a
- * reload it reads on until it reaches as far as the view had.
+ * Loads the next page, and the first of the next state when that one completes. After a reload it
+ * reads on until it reaches as far as the page had.
  */
-async function load(view) {
+async function load() {
   const current = screen;
-  if (!current || current.loading[view]) return;
+  if (!current || current.loading) return;
   const { app } = elements;
   const { pages, reads } = current;
-  current.loading[view] = true;
-  current.failed[view] = false;
+  current.loading = true;
+  current.failed = false;
   const slow = setTimeout(() => {
-    current.slow[view] = true;
+    current.slow = true;
     if (screen === current) render();
   }, 1000);
   if (screen === current) render();
   const signal = AbortSignal.any([current.controller.signal, reads.signal]);
   try {
     let request;
-    while ((request = pages.next(view))) {
+    while ((request = pages.next())) {
       const page = await app.read(request.path, signal);
       if (signal.aborted) return;
       pages.page(request.state, page.data, page.revision);
       follow(current);
-      const goal = current.goals[view];
-      if (page.data.next && (!goal || pages.reaches(goal, view))) break;
+      // The next state is read on, but the rows read so far show meanwhile.
+      if (screen === current) refreshSubagents();
+      if (page.data.next && (!current.goal || pages.reaches(current.goal))) break;
     }
   } catch {
-    if (!signal.aborted) current.failed[view] = true;
+    if (!signal.aborted) current.failed = true;
   } finally {
     clearTimeout(slow);
     // A reload has its own reads.
-    if (pages === current.pages) current.loading[view] = current.slow[view] = false;
+    if (pages === current.pages) current.loading = current.slow = false;
     if (screen === current) render();
   }
 }
 
 /** A failed read is tried again, and a refused subscription starts the pages again. */
-function retryView(view) {
+function retryLoad() {
   if (!screen) return;
-  if (!screen.stream?.refused) return void load(view);
+  if (!screen.stream?.refused) return void load();
   reload(screen);
   render();
 }
@@ -296,105 +244,109 @@ function follow(current) {
       if (controller.signal.aborted) return;
       app.status(null);
       if (next.live) reload(current);
-      else current.failed[current.view] = next.refused = true;
+      else current.failed = next.refused = true;
       if (screen === current) render();
     },
   });
 }
 
 /**
- * Starts the page's pages again. Each view is read as far as it went, while the rows it listed
- * stay on screen, and a view that hasn't got that far again keeps its goal.
+ * Starts the page's pages again. They are read as far as they went, while the rows they listed
+ * stay on screen, and pages that haven't got that far again stay the goal.
  */
 function reload(current) {
-  const { pages, goals } = current;
-  for (const view of Object.keys(views))
-    if (pages?.started(view) && (!goals[view] || pages.reaches(goals[view], view)))
-      goals[view] = pages;
+  const { pages, goal } = current;
+  if (pages?.started() && (!goal || pages.reaches(goal))) current.goal = pages;
   current.reads?.abort();
   current.reads = new AbortController();
   current.stream?.controller.abort();
   current.stream = null;
   current.pages = new ChildPages(current.id, current.call, elements.app.deleted);
-  current.loading = {};
-  current.failed = {};
-  current.slow = {};
+  current.loading = current.failed = current.slow = false;
 }
 
 function render() {
-  const { panels } = elements;
-  for (const [view, panel] of Object.entries(panels)) {
-    const selected = view === screen.view;
-    panel.hidden = !selected;
-    panel.tab.setAttribute('aria-selected', String(selected));
-    panel.tab.tabIndex = selected ? 0 : -1;
-  }
-  const view = screen.view;
-  const panel = panels[view];
+  const { live, heading, ended, empty, failure, more } = elements;
   const pages = screen.pages;
   // The page is shared, so another page's rows go first.
-  if (panel.screen !== screen.key) {
-    panel.screen = screen.key;
-    panel.list.replaceChildren();
+  if (elements.screen !== screen.key) {
+    elements.screen = screen.key;
+    live.replaceChildren();
+    ended.replaceChildren();
   }
-  const next = pages.next(view);
-  const loading = !!screen.loading[view];
-  const failed = !!screen.failed[view];
-  if (screen.goals[view] && pages.reaches(screen.goals[view], view)) delete screen.goals[view];
-  const goal = screen.goals[view];
+  const next = pages.next();
+  const { loading, failed } = screen;
+  if (screen.goal && pages.reaches(screen.goal)) screen.goal = null;
+  const goal = screen.goal;
   // While the pages are read again, the rows they listed stay as they were.
-  const rows = (goal || pages).rows(view);
+  const rows = (goal || pages).rows();
   // Nothing to show yet, or every row loaded has moved on: read further.
-  if (!loading && !failed && next && (goal || !rows.length)) return void load(view);
-  draw(panel, rows);
-  const listed = panel.list.childElementCount > 0;
-  panel.list.hidden = !listed;
-  panel.list.setAttribute('aria-busy', String(loading));
-  const text = listed || failed ? '' : next ? (screen.slow[view] ? 'Loading…' : '') : empty[view];
-  if (panel.empty.textContent !== text) panel.empty.textContent = text;
-  panel.empty.hidden = !text;
-  panel.failure.hidden = !failed;
-  panel.more.hidden = failed || !listed || !next;
-  panel.more.setAttribute('aria-disabled', String(loading));
-}
-
-/** Draws the rows, keeping those on screen in place and focus where it was. */
-function draw(panel, rows) {
+  if (!loading && !failed && next && (goal || !rows.length)) return void load();
+  const kept = keep();
+  const hasEnded = (agent) => childState(agent) === 'ended';
   const { app } = elements;
-  // At the top, new agents come into view rather than push the list down.
-  const anchors = app.scrollArea.scrollTop > 0 ? visibleRows(panel.list, app.scrollArea) : [];
-  const active = panel.contains(document.activeElement) ? document.activeElement : null;
-  const index = active ? [...panel.list.children].indexOf(active.closest('li')) : -1;
-  const before = panel.list.childElementCount;
-  renderAgentLinks(panel.list, rows, app.title, app.roleTitle);
-  holdPlace(anchors, app.scrollArea);
-  if (active) keepFocus(panel, active, index, before);
+  renderAgentLinks(live, rows.filter((agent) => !hasEnded(agent)), app.title, app.roleTitle);
+  renderAgentLinks(ended, rows.filter(hasEnded), app.title, app.roleTitle);
+  live.hidden = !live.childElementCount;
+  heading.hidden = ended.hidden = !ended.childElementCount;
+  const shown = !live.hidden || !ended.hidden;
+  for (const list of [live, ended]) list.setAttribute('aria-busy', String(loading));
+  const text = shown || failed ? '' : next ? (screen.slow ? 'Loading…' : '') : 'No subagents';
+  if (empty.textContent !== text) empty.textContent = text;
+  empty.hidden = !text;
+  failure.hidden = !failed;
+  more.hidden = failed || !shown || !next;
+  more.setAttribute('aria-disabled', String(loading));
+  holdPlace(kept.anchors, app.scrollArea);
+  keepFocus(kept);
 }
 
 /**
- * Moving a row drops its focus, so it is given back. A row that leaves the view passes focus to
- * the row now in its place, and Load more once it hides to the first row it loaded.
+ * What a redraw keeps: the rows on screen and where they were, and where focus was. A row that
+ * ends moves to the other list as a new element, so rows are known by their agent.
  */
-function keepFocus(panel, active, index, before) {
+function keep() {
+  const { app, container } = elements;
+  const rows = listed();
+  // At the top, new agents come into view rather than push the list down.
+  const anchors =
+    app.scrollArea.scrollTop > 0
+      ? visibleRows(rows, app.scrollArea).map(({ element, top }) => ({
+          id: element.dataset.id,
+          top,
+        }))
+      : [];
+  const active = container.contains(document.activeElement) ? document.activeElement : null;
+  const row = active?.closest('li');
+  return { anchors, active, agent: row?.dataset.id, index: rows.indexOf(row), count: rows.length };
+}
+
+/**
+ * Gives focus back where a redraw took it. A row keeps it wherever it moved. One that left passes
+ * it to the row now in its place, and Load more or Retry once it hides to the first row it loaded.
+ */
+function keepFocus({ active, agent, index, count }) {
+  if (!active) return;
   if (active.isConnected && active.getClientRects().length) {
     if (document.activeElement !== active) active.focus({ preventScroll: true });
     return;
   }
-  const links = panel.list.querySelectorAll('a');
+  const { container, failure, more } = elements;
+  const links = listed().map((row) => row.firstElementChild);
   const next =
-    index >= 0
+    (agent && link(agent)) ||
+    (index >= 0
       ? links[Math.min(index, links.length - 1)]
-      : !panel.failure.hidden
-        ? panel.failure.querySelector('button')
-        : !panel.more.hidden
-          ? panel.more
-          : links[Math.min(before, links.length - 1)];
-  (next || panel.tab).focus({ preventScroll: true });
+      : !failure.hidden
+        ? failure.querySelector('button')
+        : !more.hidden
+          ? more
+          : links[Math.min(count, links.length - 1)]);
+  (next || container).focus({ preventScroll: true });
 }
 
 /** The rows on screen and where they are, found by halving since rows stack in order. */
-function visibleRows(list, scrollArea) {
-  const rows = list.children;
+function visibleRows(rows, scrollArea) {
   if (!rows.length) return [];
   const { top, bottom } = scrollArea.getBoundingClientRect();
   let low = 0;
@@ -419,8 +371,9 @@ function visibleRows(list, scrollArea) {
  */
 function holdPlace(anchors, scrollArea) {
   const shifts = new Map();
-  for (const { element, top } of anchors) {
-    if (!element.isConnected) continue;
+  for (const { id, top } of anchors) {
+    const element = elements.container.querySelector(`li[data-id="${id}"]`);
+    if (!element) continue;
     const shift = Math.round(element.getBoundingClientRect().top - top);
     shifts.set(shift, (shifts.get(shift) || 0) + 1);
   }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Conversation } from '../public/state.js';
 import {
   ChildPages,
+  childState,
   childStatus,
   hasSubagents,
   subagentsPath,
@@ -44,7 +45,7 @@ test('a page of one call’s subagents adds the call to the address', () => {
   assert.deepEqual(subagentsRoute(subagentsPath('42', call)), { id: '42', call });
   // Fleet reads an empty call as one that created no agents, not as no call at all.
   assert.deepEqual(subagentsRoute('#agent/42/subagents?call='), { id: '42', call: '' });
-  assert.equal(new ChildPages('42', '').next('live').path.includes('&call=&'), true);
+  assert.equal(new ChildPages('42', '').next().path.includes('&call=&'), true);
 });
 
 test('a subagent reads as working, idle or ended, with the time in that state', () => {
@@ -112,7 +113,7 @@ test('the way to subagents shows once one is found or counted', () => {
   assert.equal(hasSubagents(false, running.subagents), true);
 });
 
-test('Live lists working subagents and then idle ones, newest first, and Ended the rest', () => {
+test('the page lists working subagents, then idle ones, then ended ones, newest first', () => {
   const agents = [
     child('2', 'idle', 10),
     child('3', 'working', 20),
@@ -123,22 +124,17 @@ test('Live lists working subagents and then idle ones, newest first, and Ended t
     { ...child('8', 'working', 70), parent: { agent: '9', call: 'b' } },
   ];
   const pages = new ChildPages('1');
-  assert.deepEqual(
-    pages.next('live').path,
-    '/agents?parent=1&state=working&direction=backward&limit=100',
-  );
+  assert.equal(pages.next().path, '/agents?parent=1&state=working&direction=backward&limit=100');
   pages.update({ agents }, '1');
-  assert.deepEqual(pages.rows('live'), []);
+  assert.deepEqual(pages.rows(), []);
   pages.page('working', page([agents[3], agents[1]]), '1');
-  assert.equal(pages.next('live').path, '/agents?parent=1&state=idle&direction=backward&limit=100');
+  assert.equal(pages.next().path, '/agents?parent=1&state=idle&direction=backward&limit=100');
   pages.page('idle', page([agents[4], agents[0]]), '1');
-  assert.equal(pages.next('live'), null);
-  assert.deepEqual(ids(pages.rows('live')), ['5', '3', '6', '2']);
-
-  // Ended loads only when it is shown.
-  assert.deepEqual(pages.rows('ended'), []);
+  assert.deepEqual(ids(pages.rows()), ['5', '3', '6', '2']);
+  assert.equal(pages.next().path, '/agents?parent=1&state=ended&direction=backward&limit=100');
   pages.page('ended', page([agents[5], agents[2]]), '1');
-  assert.deepEqual(ids(pages.rows('ended')), ['7', '4']);
+  assert.equal(pages.next(), null);
+  assert.deepEqual(ids(pages.rows()), ['5', '3', '6', '2', '7', '4']);
 });
 
 test('pages list a continuous run, and idle agents wait until working ones are complete', () => {
@@ -152,15 +148,15 @@ test('pages list a continuous run, and idle agents wait until working ones are c
   // The subscription already reported the older agents.
   pages.update({ agents }, '1');
   pages.page('working', page([agents[0], agents[1]], 'working:30:3'), '1');
-  assert.deepEqual(ids(pages.rows('live')), ['2', '3']);
+  assert.deepEqual(ids(pages.rows()), ['2', '3']);
   assert.equal(
-    pages.next('live').path,
+    pages.next().path,
     '/agents?parent=1&state=working&direction=backward&limit=100&from=working%3A30%3A3',
   );
   pages.page('working', page([agents[2]]), '1');
-  assert.deepEqual(ids(pages.rows('live')), ['2', '3', '4']);
+  assert.deepEqual(ids(pages.rows()), ['2', '3', '4']);
   pages.page('idle', page([agents[3]]), '1');
-  assert.deepEqual(ids(pages.rows('live')), ['2', '3', '4', '5']);
+  assert.deepEqual(ids(pages.rows()), ['2', '3', '4', '5']);
 });
 
 test('the page follows its subagents from the lowest revision it read them at', () => {
@@ -190,15 +186,14 @@ test('an older page cannot undo a newer update or bring back a removed subagent'
   pages.page('working', page([working]), '3');
   pages.page('idle', page([]), '3');
   pages.page('ended', page([]), '3');
-  assert.deepEqual(pages.rows('live'), []);
-  assert.deepEqual(pages.rows('ended'), [ended]);
+  assert.deepEqual(pages.rows(), [ended]);
 
   assert.deepEqual(pages.update({ removed: ['2'] }, '21'), ['2']);
   pages.page('ended', page([ended]), '20');
-  assert.deepEqual(pages.rows('ended'), []);
+  assert.deepEqual(pages.rows(), []);
 });
 
-test('agents move between views as their state changes', () => {
+test('agents move as their state changes', () => {
   const pages = new ChildPages('1');
   const agents = [
     child('2', 'working', 10),
@@ -208,24 +203,24 @@ test('agents move between views as their state changes', () => {
   pages.page('working', page([agents[0]]), '1');
   pages.page('idle', page([agents[1]]), '1');
   pages.page('ended', page([agents[2]], 'ended:5:4'), '1');
-  const rows = (view) => ids(pages.rows(view));
+  const rows = () => pages.rows().map((agent) => `${agent.id} ${childState(agent)}`);
+  assert.deepEqual(rows(), ['2 working', '3 idle', '4 ended']);
 
   // Agents that enter a state are its newest, so they join at once.
   pages.update({ agents: [{ ...child('2', 'idle', 30), version: '2' }] }, '2');
-  assert.deepEqual(rows('live'), ['2', '3']);
+  assert.deepEqual(rows(), ['2 idle', '3 idle', '4 ended']);
   pages.update({ agents: [{ ...child('3', 'ended', 40), version: '2' }] }, '3');
-  assert.deepEqual(rows('live'), ['2']);
-  assert.deepEqual(rows('ended'), ['3', '4']);
+  assert.deepEqual(rows(), ['2 idle', '3 ended', '4 ended']);
   pages.update({ agents: [child('5', 'working', 50)] }, '4');
-  assert.deepEqual(rows('live'), ['5', '2']);
+  assert.deepEqual(rows(), ['5 working', '2 idle', '3 ended', '4 ended']);
 
   // An agent older than the pages loaded shows once its page is.
   pages.update({ agents: [child('6', 'ended', 1)] }, '5');
-  assert.deepEqual(rows('ended'), ['3', '4']);
+  assert.deepEqual(rows(), ['5 working', '2 idle', '3 ended', '4 ended']);
 
   // An update without changes only moves the subscription on.
   assert.deepEqual(pages.update({}, '6'), []);
-  assert.deepEqual(rows('live'), ['5', '2']);
+  assert.deepEqual(rows(), ['5 working', '2 idle', '3 ended', '4 ended']);
 });
 
 test('only the page’s agent’s own subagents are listed, and deleted ones stay out', () => {
@@ -233,10 +228,10 @@ test('only the page’s agent’s own subagents are listed, and deleted ones sta
   const pages = new ChildPages('1', null, deleted);
   const grandchild = { ...child('3', 'working', 20), parent: { agent: '2', call: 'b' } };
   pages.page('working', page([child('2', 'working', 10), grandchild]), '1');
-  assert.deepEqual(ids(pages.rows('live')), ['2']);
+  assert.deepEqual(ids(pages.rows()), ['2']);
   deleted.add('2');
   pages.update({ agents: [{ ...child('2', 'idle', 30), version: '2' }] }, '2');
-  assert.deepEqual(pages.rows('live'), []);
+  assert.deepEqual(pages.rows(), []);
 });
 
 test('a page that is left keeps only the rows it listed', () => {
@@ -245,7 +240,7 @@ test('a page that is left keeps only the rows it listed', () => {
   pages.update({ agents: [child('3', 'working', 10), child('4', 'ended', 50)] }, '2');
   pages.trim();
   assert.deepEqual(ids(pages.agents.values()), ['2']);
-  assert.deepEqual(ids(pages.rows('live')), ['2']);
+  assert.deepEqual(ids(pages.rows()), ['2']);
 });
 
 test('after a reconnect, pages are read again as far as they went', () => {
@@ -258,22 +253,20 @@ test('after a reconnect, pages are read again as far as they went', () => {
   const before = new ChildPages('1');
   before.page('working', page([agents[0], agents[1]], 'working:30:3'), '1');
   const after = new ChildPages('1');
-  assert.equal(after.reaches(before, 'live'), false);
+  assert.equal(after.reaches(before), false);
   after.page('working', page([agents[0]], 'working:40:2'), '2');
-  assert.equal(after.reaches(before, 'live'), false);
+  assert.equal(after.reaches(before), false);
   after.page('working', page([agents[1]], 'working:30:3'), '2');
-  assert.equal(after.reaches(before, 'live'), true);
-  // A view that was never shown has nothing to reach.
-  assert.equal(after.reaches(before, 'ended'), true);
+  assert.equal(after.reaches(before), true);
 
   // Complete states must be complete again.
   before.page('working', page([agents[2]]), '1');
   before.page('idle', page([agents[3]]), '1');
-  assert.equal(after.reaches(before, 'live'), false);
+  assert.equal(after.reaches(before), false);
   after.page('working', page([agents[2]]), '2');
-  assert.equal(after.reaches(before, 'live'), false);
+  assert.equal(after.reaches(before), false);
   after.page('idle', page([agents[3]]), '2');
-  assert.equal(after.reaches(before, 'live'), true);
+  assert.equal(after.reaches(before), true);
 });
 
 test('a page of one call’s subagents reads and lists only those the call created', () => {
@@ -281,29 +274,27 @@ test('a page of one call’s subagents reads and lists only those the call creat
     child(id, state, since, { version, parent: { agent: '1', call: 'old:call/1' } });
   const pages = new ChildPages('1', 'old:call/1');
   assert.equal(
-    pages.next('live').path,
+    pages.next().path,
     '/agents?parent=1&call=old%3Acall%2F1&state=working&direction=backward&limit=100',
   );
   pages.page('working', page([scoped('2', 'working', 30)], 'working:30:2'), '1');
   assert.equal(
-    pages.next('live').path,
+    pages.next().path,
     '/agents?parent=1&call=old%3Acall%2F1&state=working&direction=backward&limit=100&from=working%3A30%3A2',
   );
-  const rows = (view) => ids(pages.rows(view));
-  assert.deepEqual(rows('live'), ['2']);
+  const rows = () => ids(pages.rows());
+  assert.deepEqual(rows(), ['2']);
 
   // The call's stream reports only its subagents, and any other would stay off the page.
   pages.update({ agents: [child('3', 'working', 40), scoped('4', 'working', 50)] }, '2');
-  assert.deepEqual(rows('live'), ['4', '2']);
+  assert.deepEqual(rows(), ['4', '2']);
   pages.page('working', page([]), '2');
   pages.page('idle', page([]), '2');
   pages.page('ended', page([]), '2');
   pages.update({ agents: [scoped('2', 'ended', 60, '2'), child('5', 'ended', 70)] }, '3');
-  assert.deepEqual(rows('live'), ['4']);
-  assert.deepEqual(rows('ended'), ['2']);
+  assert.deepEqual(rows(), ['4', '2']);
 
   // Its removals leave the page too.
   assert.deepEqual(pages.update({ removed: ['4', '2'] }, '4'), ['4', '2']);
-  assert.deepEqual(rows('live'), []);
-  assert.deepEqual(rows('ended'), []);
+  assert.deepEqual(rows(), []);
 });
