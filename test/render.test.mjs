@@ -17,7 +17,7 @@ register(
   `)}`,
 );
 globalThis.matchMedia = () => ({ matches: false });
-const { renderEvents } = await import('../public/render.js');
+const { chatItems, renderEvents } = await import('../public/render.js');
 
 test('the conversation shows nothing for a detached tool call', () => {
   const added = [];
@@ -43,6 +43,61 @@ test('the conversation shows nothing for a detached tool call', () => {
       },
     },
   };
-  renderEvents(container, [detach], true);
+  renderEvents(container, [detach], new Set(), { live: true });
   assert.deepEqual(added, []);
+});
+
+const input = (cursor) => ({ cursor, payload: { type: 'input', content: [] } });
+const reply = (cursor, text, tool = false) => ({
+  cursor,
+  payload: {
+    type: 'model_response',
+    output: [
+      { type: 'text', text },
+      ...(tool ? [{ type: 'tool_call', id: cursor, name: 'read', arguments: '{}' }] : []),
+    ],
+  },
+});
+const result = (cursor) => ({
+  cursor,
+  payload: { type: 'tool_result', call_id: 'a', output: { is_error: false, content: [] } },
+});
+const turnEnd = (cursor, reason = 'completed') => ({
+  cursor,
+  payload: { type: 'turn_end', reason },
+});
+const cursors = (items) =>
+  items.map((item) => (item.fold ? item.events.map((event) => event.cursor) : item.cursor));
+
+test('a completed turn folds the messages before its final reply', () => {
+  const events = [
+    input('1'),
+    reply('2', 'Reading the file.', true),
+    result('3'),
+    input('4'),
+    reply('5', 'Checking the tests.', true),
+    result('6'),
+    reply('7', 'Done.'),
+    turnEnd('8'),
+  ];
+  const items = chatItems(events);
+  assert.deepEqual(cursors(items), ['1', ['2', '3'], '4', ['5', '6'], '7', '8']);
+  assert.deepEqual(items.filter((item) => item.fold).map((item) => item.fold), ['4', '7']);
+});
+
+test('events before the loaded history belong to no turn', () => {
+  const events = [reply('2', 'Earlier.'), reply('201', 'Reading.', true), reply('202', 'Done.')];
+  const items = chatItems([...events, turnEnd('203')], '201');
+  assert.deepEqual(cursors(items), ['2', ['201'], '202', '203']);
+});
+
+test('turns that did not complete with a shown reply keep their messages', () => {
+  const working = [input('1'), reply('2', 'Reading the file.', true), result('3')];
+  const interrupted = [...working, turnEnd('4', 'interrupted')];
+  const blank = [...working, reply('4', ' \n '), turnEnd('5')];
+  const image = { ...result('2'), payload: { type: 'tool_result', output: { content: [] } } };
+  image.payload.output.content.push({ type: 'image', blob_id: 'not-a-blob' });
+  const unshown = [input('1'), image, reply('3', 'Done.'), turnEnd('4')];
+  for (const events of [working, interrupted, blank, unshown])
+    assert.deepEqual(chatItems(events), events);
 });

@@ -12,7 +12,7 @@ import { Connectivity } from './connectivity.js';
 import { AgentDeletion, deletionError, deletionText } from './deletion.js';
 import { enableDeliveryChoice } from './delivery.js';
 import { enableMenu } from './menu.js';
-import { enter, glide, leave, removeClosed, slide } from './motion.js';
+import { collapse, enter, glide, leave, removeClosed, slide } from './motion.js';
 import { dismissNotifications, enableNotifications } from './notifications.js';
 import { request, prepareWrite, write, subscribe, newId } from './api.js';
 import { AgentList, Conversation, compare, minimum } from './state.js';
@@ -661,9 +661,18 @@ function renderHeader() {
   }
 }
 
+/** The elements that place events in the view. An open fold places them by its messages. */
+function eventElements() {
+  return [...$('events').children].flatMap((element) =>
+    element.matches('.turn-fold[open]:not(.collapsing)')
+      ? [...element.lastElementChild.children]
+      : [element],
+  );
+}
+
 function traceAnchor() {
   const bounds = scrollArea.getBoundingClientRect();
-  return [...$('events').children]
+  return eventElements()
     .map((element) => ({
       element,
       top: element.getBoundingClientRect().top,
@@ -683,7 +692,7 @@ function restoreTraceAnchor(anchors) {
 function readingPosition() {
   if (following) return { end: true };
   const top = scrollArea.getBoundingClientRect().top;
-  const element = [...$('events').children].find(
+  const element = eventElements().find(
     (element) => element.dataset.cursor && element.getBoundingClientRect().bottom > top,
   );
   if (!element) return { top: scrollArea.scrollTop };
@@ -699,14 +708,14 @@ function readingPosition() {
  * event on. When nothing here comes that late, the end is the closest place.
  */
 function showPosition(position) {
-  const elements = [...$('events').children];
+  const elements = eventElements();
   const element =
     (position.key && elements.find((element) => element.dataset.key === position.key)) ||
     (position.cursor &&
-      elements.find(
-        (element) =>
-          element.dataset.cursor && compare(element.dataset.cursor, position.cursor) >= 0,
-      ));
+      elements.find((element) => {
+        const last = element.dataset.last || element.dataset.cursor;
+        return last && compare(last, position.cursor) >= 0;
+      }));
   if (position.end || (position.cursor && !element)) return toLatest();
   scrollArea.scrollTo({
     top: element
@@ -753,9 +762,15 @@ function rememberView() {
   const subagents = document.activeElement?.closest('.trace-subagents');
   const row = subagents && $('events').contains(subagents) ? subagents.closest('.trace-row') : null;
   const element = row || traceAnchor()[0]?.element;
+  // A fold opened or closed just now has not told its toggle yet.
+  if (!trace)
+    for (const fold of $('events').querySelectorAll(':scope > .turn-fold:not(.collapsing)'))
+      if (fold.open) focused.folds.add(fold.dataset.fold);
+      else focused.folds.delete(fold.dataset.fold);
   bookmarks.set(focused.id, {
     trace,
     expanded: new Set(focused.traceExpanded),
+    folds: new Set(focused.folds),
     oldest: focused.hasOlder ? focused.oldest : '0',
     end: following,
     top: scrollArea.scrollTop,
@@ -771,7 +786,7 @@ function rememberView() {
 function restoreView(view) {
   const saved = view.restore;
   if (saved) {
-    const rows = [...$('events').children];
+    const rows = eventElements();
     const anchor = saved.anchor;
     const element =
       saved.call != null
@@ -780,7 +795,16 @@ function restoreView(view) {
             (row) =>
               anchor &&
               (trace ? row.dataset.key === anchor.key : row.dataset.cursor === anchor.cursor),
-          );
+          ) ||
+          // A message that has folded since is in its fold.
+          (!trace &&
+            anchor?.cursor &&
+            rows.find(
+              (row) =>
+                row.dataset.last &&
+                compare(row.dataset.cursor, anchor.cursor) <= 0 &&
+                compare(row.dataset.last, anchor.cursor) >= 0,
+            ));
     const top = element
       ? scrollArea.scrollTop +
         element.getBoundingClientRect().top -
@@ -827,8 +851,51 @@ function renderHistory(view) {
       view.positioned &&
       !$('preview').childElementCount &&
       !$('pending-messages').childElementCount;
-    renderEvents($('events'), view.events || [], live);
+    const from = view.log.ranges.length ? minimum(view.log.ranges.map((range) => range.from)) : '0';
+    const formed = renderEvents($('events'), view.events || [], view.folds, {
+      from,
+      live,
+      reading,
+    });
+    settleFolds(formed);
   }
+}
+
+/** Whether the reader, scrolled back from the end, has some of `element` in view. */
+function reading(element) {
+  if (following) return false;
+  const view = scrollArea.getBoundingClientRect();
+  const bounds = element.getBoundingClientRect();
+  return bounds.bottom > view.top + 24 && bounds.top < view.bottom - 24;
+}
+
+/**
+ * Closes folds that formed around messages on screen. The last one keeps its end in place, so
+ * a final reply stays where it was read, unless the reader is above it.
+ */
+function settleFolds(formed) {
+  const last = formed.at(-1);
+  if (!last) return;
+  const view = scrollArea.getBoundingClientRect();
+  const holdEnd = following || last.top < view.top;
+  for (const { element, top, bottom } of formed) {
+    if (element.open) continue;
+    const height = holdEnd ? bottom - Math.max(top, view.top) : Math.min(bottom, view.bottom) - top;
+    collapse(element, height, holdEnd);
+  }
+  if (holdEnd) holdBottom(last.element, last.bottom);
+}
+
+/** Keeps `element`'s bottom at `bottom` in the view while it animates, until the reader scrolls. */
+function holdBottom(element, bottom) {
+  let top = scrollArea.scrollTop;
+  const hold = () => {
+    if (Math.abs(scrollArea.scrollTop - top) > 1 || !element.isConnected) return;
+    scrollArea.scrollTop += element.getBoundingClientRect().bottom - bottom;
+    top = lastScrollTop = scrollArea.scrollTop;
+    if (element.getAnimations().length) requestAnimationFrame(hold);
+  };
+  hold();
 }
 
 /** Running async calls, listed in Trace only. */
@@ -1239,6 +1306,7 @@ async function openAgent(id, call, fromSubagents = false) {
     ready: false,
     oldest: null,
     traceExpanded: new Set(saved?.expanded),
+    folds: new Set(saved?.folds),
     restore: saved,
     positioned: false,
   };
@@ -2384,10 +2452,10 @@ $('header-parent').addEventListener('click', (event) => {
   returnToCall = !modified && subagentsPage?.call != null ? subagentsPage : null;
 });
 $('trace').onclick = toggleTrace;
-// Opening a row's details is reading, so new activity stops pulling the view to the end.
+// Opening a row's details or a fold is reading, so new activity stops pulling the view to the end.
 $('events').addEventListener('click', (event) => {
   const row = event.target.closest('summary')?.parentElement;
-  if (!row?.matches('.trace-row') || row.open) return;
+  if (!row?.matches('.trace-row, .turn-fold') || row.open) return;
   stopGlide();
   if (!following) return;
   following = seekingEnd = false;

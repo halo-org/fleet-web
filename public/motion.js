@@ -34,6 +34,36 @@ export function glide(element, from) {
 }
 
 /**
+ * Closes `details` from showing `height` pixels of its content to its summary alone. The content
+ * fades and is cut off from its start, or from its end without `fromStart`, so what stays in
+ * view does not move. The summary fades in over it.
+ */
+export function collapse(details, height, fromStart = true) {
+  const [summary, content] = details.children;
+  const closed = summary.offsetHeight;
+  if (reduced.matches || !details.animate || height <= closed) return;
+  details.classList.add('collapsing');
+  details.open = true;
+  const full = content.offsetHeight;
+  const timing = { duration: 260, easing: easeOut };
+  const shrink = details.animate([{ height: `${height}px` }, { height: `${closed}px` }], timing);
+  content.animate(
+    [
+      { opacity: 1, transform: `translateY(${fromStart ? height - full - closed : -closed}px)` },
+      { opacity: 0, offset: 0.7 },
+      { opacity: 0, transform: `translateY(${fromStart ? -full : -closed}px)` },
+    ],
+    timing,
+  );
+  summary.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+  const done = () => {
+    details.classList.remove('collapsing');
+    details.open = false;
+  };
+  shrink.finished.then(done, done);
+}
+
+/**
  * Slides a docked panel between the margins it has before and after `change`, taking its
  * neighbor along. A slide in progress is reversed from where it has reached.
  */

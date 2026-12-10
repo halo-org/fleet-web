@@ -1,5 +1,6 @@
 import { enter } from './motion.js';
 import { waitingStatus } from './stalled.js';
+import { compare } from './state.js';
 import { blobUrl } from './uploads.js';
 import { Marked, marked } from '/vendor/marked.js';
 import DOMPurify from '/vendor/purify.js';
@@ -293,6 +294,68 @@ function assistantMessage(output, streaming = false) {
   return element;
 }
 
+const hasText = (output) => output.some((block) => block.type === 'text' && block.text?.trim());
+
+function isImage(block) {
+  try {
+    return block.type === 'image' && !!blobUrl(block.blob_id);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether chat shows `event` as an agent message, which a completed turn may fold. */
+function isUpdate(event) {
+  const payload = event.payload;
+  if (payload.type === 'model_response') return hasText(payload.output);
+  return payload.type === 'tool_result' && payload.output.content.some(isImage);
+}
+
+function turnItems(turn) {
+  const end = turn.at(-1);
+  const final = turn.findLastIndex((event) => event.payload.type === 'model_response');
+  if (end?.payload.reason !== 'completed' || final < 0 || !isUpdate(turn[final])) return turn;
+  const items = [];
+  let run = [];
+  const close = (key) => {
+    if (run.some(isUpdate)) items.push({ fold: key, events: run });
+    else items.push(...run);
+    run = [];
+  };
+  turn.forEach((event, index) => {
+    if (index > final) items.push(event);
+    else if (index < final && !['input', 'compaction'].includes(event.payload.type))
+      run.push(event);
+    else {
+      close(event.cursor);
+      items.push(event);
+    }
+  });
+  return items;
+}
+
+/**
+ * What chat shows for `events`, in order: events, and folds of the agent's messages before
+ * the final reply of a completed turn. Messages from the user and compaction markers stay out
+ * of folds. A fold is keyed by the cursor of the event after it. Events before `from`, the
+ * start of the history loaded in pages, arrived alone and belong to no known turn.
+ */
+export function chatItems(events, from = '0') {
+  const items = [];
+  let turn = [];
+  for (const event of events) {
+    if (compare(event.cursor, from) < 0) {
+      items.push(event);
+      continue;
+    }
+    turn.push(event);
+    if (event.payload.type !== 'turn_end') continue;
+    items.push(...turnItems(turn));
+    turn = [];
+  }
+  return [...items, ...turn];
+}
+
 function renderEvent(event) {
   const payload = event.payload;
   switch (payload.type) {
@@ -322,36 +385,114 @@ function renderEvent(event) {
   }
 }
 
+function createFold(expanded) {
+  const element = node('details', 'turn-fold');
+  const summary = node('summary', 'turn-fold-summary');
+  const chevron = node('span', 'turn-fold-chevron');
+  chevron.append(icon('chevron'));
+  element.label = node('span');
+  summary.append(chevron, element.label);
+  element.body = node('div', 'turn-fold-body');
+  element.append(summary, element.body);
+  element.addEventListener('toggle', () => {
+    if (!element.isConnected || element.classList.contains('collapsing')) return;
+    if (element.open) expanded.add(element.dataset.fold);
+    else expanded.delete(element.dataset.fold);
+  });
+  return element;
+}
+
+/** Puts `elements` in `parent` in order and removes its other children. */
+function arrange(parent, elements) {
+  let position = parent.firstElementChild;
+  for (const element of elements) {
+    if (element !== position) parent.insertBefore(element, position);
+    position = element.nextElementSibling;
+  }
+  for (const element of [...parent.children].slice(elements.length)) element.remove();
+}
+
 /**
- * With `live`, messages added at the end of a conversation already on screen rise into place.
- * History, earlier pages and messages that replace what was shown appear at once.
+ * Draws chat's messages, folding those before a completed turn's final reply. `expanded` holds
+ * the keys of open folds, and `from` is where the history loaded in pages starts. With `live`,
+ * messages added at the end of a conversation already on screen rise into place. History,
+ * earlier pages and messages that replace what was shown appear at once. A fold waits while
+ * `reading` says the reader is on one of its messages.
+ *
+ * Returns the folds that formed around messages on screen, with the `top` and `bottom` those
+ * messages had in the viewport.
  */
-export function renderEvents(container, events, live = false) {
+export function renderEvents(container, events, expanded, { from, live = false, reading } = {}) {
   if (container.dataset.view !== 'chat') {
     container.replaceChildren();
     container.dataset.view = 'chat';
   }
-  const old = new Map([...container.children].map((element) => [element.dataset.cursor, element]));
-  const keep = new Set();
-  const added = [];
-  let position = container.firstElementChild;
-  for (const event of events) {
-    const signature = JSON.stringify(event);
-    let element = old.get(event.cursor);
-    if (element?.signature !== signature) {
-      const known = !!element;
-      element = renderEvent(event);
-      if (!element) continue;
-      element.signature = signature;
-      element.dataset.cursor = event.cursor;
-      if (live && old.size && !known && !position) added.push(element);
+  const old = new Map();
+  const oldFolds = new Map();
+  for (const element of container.children) {
+    if (!element.dataset.fold) old.set(element.dataset.cursor, element);
+    else {
+      oldFolds.set(element.dataset.fold, element);
+      for (const message of element.body.children) old.set(message.dataset.cursor, message);
     }
-    keep.add(element);
-    if (element !== position) container.insertBefore(element, position);
-    position = element.nextElementSibling;
   }
-  for (const element of [...container.children]) if (!keep.has(element)) element.remove();
-  for (const element of added) enter(element);
+  const shown = (event) => {
+    const signature = JSON.stringify(event);
+    const element = old.get(event.cursor);
+    if (element?.signature === signature) return element;
+    const created = renderEvent(event);
+    if (!created) return null;
+    created.signature = signature;
+    created.dataset.cursor = event.cursor;
+    created.known = !!element;
+    return created;
+  };
+  // Everything is measured before anything moves.
+  const elements = [];
+  const folds = [];
+  const formed = [];
+  for (const item of chatItems(events, from)) {
+    if (!item.fold) {
+      const element = shown(item);
+      if (element) elements.push(element);
+      continue;
+    }
+    const messages = item.events.map(shown).filter(Boolean);
+    if (!messages.length) continue;
+    let fold = oldFolds.get(item.fold);
+    if (!fold) {
+      const onScreen = messages.filter((message) => message.parentElement === container);
+      if (onScreen.some((message) => reading?.(message))) {
+        elements.push(...messages);
+        continue;
+      }
+      fold = createFold(expanded);
+      fold.dataset.fold = item.fold;
+      fold.open = expanded.has(item.fold);
+      if (onScreen.length)
+        formed.push({
+          element: fold,
+          top: onScreen[0].getBoundingClientRect().top,
+          bottom: onScreen.at(-1).getBoundingClientRect().bottom,
+        });
+    }
+    folds.push([fold, messages]);
+    elements.push(fold);
+  }
+  for (const [fold, messages] of folds) {
+    fold.dataset.cursor = messages[0].dataset.cursor;
+    fold.dataset.last = messages.at(-1).dataset.cursor;
+    const count = messages.length;
+    fold.label.textContent = `${count} earlier ${count === 1 ? 'message' : 'messages'}`;
+    arrange(fold.body, messages);
+  }
+  const added =
+    live && old.size
+      ? elements.slice(elements.findLastIndex((element) => old.has(element.dataset.cursor)) + 1)
+      : [];
+  arrange(container, elements);
+  for (const element of added) if (!element.known) enter(element);
+  return formed;
 }
 
 export function renderPreview(container, preview) {

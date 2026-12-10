@@ -1665,6 +1665,68 @@ summary.trace-line:active,
   height: 1px;
   background: var(--line);
 }
+.turn-fold {
+  margin-bottom: 16px;
+}
+.turn-fold-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  min-height: 32px;
+  margin-left: -10px;
+  padding: 0 12px 0 10px;
+  border-radius: 16px;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
+  cursor: pointer;
+  transition:
+    background var(--quick),
+    color var(--quick);
+}
+.turn-fold-summary::-webkit-details-marker {
+  display: none;
+}
+.turn-fold-summary:active,
+.turn-fold[open]:not(.collapsing) > .turn-fold-summary {
+  color: var(--text);
+}
+.turn-fold-summary:active {
+  background: var(--hover);
+}
+@media (hover: hover) {
+  .turn-fold-summary:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+.turn-fold-chevron {
+  display: inline-flex;
+  color: var(--faint);
+}
+.turn-fold-chevron svg {
+  width: 10px;
+  height: 10px;
+  transition: transform var(--quick) var(--ease-out);
+}
+.turn-fold[open]:not(.collapsing) .turn-fold-chevron svg {
+  transform: rotate(90deg);
+}
+.turn-fold[open]:not(.collapsing) > .turn-fold-body {
+  margin: 12px 0 0 1px;
+  padding-left: 18px;
+  border-left: 1px solid var(--line);
+}
+.turn-fold-body > :last-child {
+  margin-bottom: 0;
+}
+.turn-fold.collapsing {
+  overflow: clip;
+}
+.turn-fold.collapsing > .turn-fold-summary {
+  pointer-events: none;
+}
 .working-indicator,
 .background-hint {
   display: flex;
@@ -2686,6 +2748,10 @@ label.settings-row {
     min-height: 38px;
     gap: 7px;
     padding: 5px 6px;
+    font-size: 14px;
+  }
+  .turn-fold-summary {
+    min-height: 38px;
     font-size: 14px;
   }
   .trace-name {
