@@ -71,6 +71,8 @@ const mobile = matchMedia('(max-width: 760px)');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const scrollArea = $('scroll-area');
 let following = true;
+// The reader scrolled back from the end, or was placed there, rather than following stopping.
+let scrolledBack = false;
 let seekingEnd = false;
 let lastScrollTop = 0;
 // Where the view was last placed for the reader, so that scroll isn't taken as theirs.
@@ -218,6 +220,7 @@ function glideTo(target) {
     if (Math.abs(scrollArea.scrollTop - gliding.top) > 1) {
       stopGlide();
       following = seekingEnd = false;
+      scrolledBack = true;
       return updateJump();
     }
     gliding.start ??= now;
@@ -263,6 +266,7 @@ function keepPinned() {
 
 function toLatest(smooth = false) {
   following = true;
+  scrolledBack = false;
   seekingEnd = true;
   placedTop = null;
   if (smooth) glideTo(endTop);
@@ -733,6 +737,7 @@ function showPosition(position) {
 function placed() {
   stopGlide();
   following = seekingEnd = false;
+  scrolledBack = true;
   placedTop = lastScrollTop = scrollArea.scrollTop;
   updateJump();
 }
@@ -794,7 +799,9 @@ function restoreView(view) {
         : rows.find(
             (row) =>
               anchor &&
-              (trace ? row.dataset.key === anchor.key : row.dataset.cursor === anchor.cursor),
+              (trace || anchor.key
+                ? row.dataset.key === anchor.key
+                : row.dataset.cursor === anchor.cursor),
           ) ||
           // A message that has folded since is in its fold.
           (!trace &&
@@ -856,16 +863,16 @@ function renderHistory(view) {
       from,
       live,
       reading,
+      preview: $('preview'),
     });
     settleFolds(formed);
   }
 }
 
-/** Whether the reader, scrolled back from the end, has some of `element` in view. */
-function reading(element) {
-  if (following) return false;
+/** Whether the reader, scrolled back from the end, has some of `bounds` in view. */
+function reading(bounds) {
+  if (following || !scrolledBack) return false;
   const view = scrollArea.getBoundingClientRect();
-  const bounds = element.getBoundingClientRect();
   return bounds.bottom > view.top + 24 && bounds.top < view.bottom - 24;
 }
 
@@ -2457,6 +2464,7 @@ $('events').addEventListener('click', (event) => {
   const row = event.target.closest('summary')?.parentElement;
   if (!row?.matches('.trace-row, .turn-fold') || row.open) return;
   stopGlide();
+  scrolledBack = true;
   if (!following) return;
   following = seekingEnd = false;
   updateJump();
@@ -2570,8 +2578,11 @@ scrollArea.addEventListener(
     // Scrolling up stops following; returning to the end resumes it.
     if (distanceFromEnd(scrollArea) <= 2) {
       following = true;
-      seekingEnd = false;
-    } else if (top < lastScrollTop - 1) following = seekingEnd = false;
+      seekingEnd = scrolledBack = false;
+    } else if (top < lastScrollTop - 1) {
+      following = seekingEnd = false;
+      scrolledBack = true;
+    }
     lastScrollTop = top;
     updateJump();
   },

@@ -1727,6 +1727,10 @@ summary.trace-line:active,
 .turn-fold.collapsing > .turn-fold-summary {
   pointer-events: none;
 }
+/* Text that showed above its reply had no actions under it. */
+.turn-fold.collapsing [data-part] .message-actions {
+  display: none;
+}
 .working-indicator,
 .background-hint {
   display: flex;

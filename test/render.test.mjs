@@ -85,6 +85,20 @@ test('a completed turn folds the messages before its final reply', () => {
   assert.deepEqual(items.filter((item) => item.fold).map((item) => item.fold), ['4', '7']);
 });
 
+test('the final response folds the text before its reply', () => {
+  const search = { type: 'provider_tool_call', call_id: 's', name: 'web_search' };
+  const text = (text) => ({ type: 'text', text });
+  const output = [search, text('Search 1.'), search, text('Search 2.'), search, text('Found it.')];
+  const response = { cursor: '2', payload: { type: 'model_response', output } };
+  const [, fold, reply] = chatItems([input('1'), response, turnEnd('3')]);
+  const texts = (event) => event.payload.output.filter((block) => block.type === 'text');
+  assert.equal(fold.fold, '2');
+  assert.deepEqual(fold.events.map((event) => [event.part, texts(event)]), [
+    ['earlier', [text('Search 1.'), text('Search 2.')]],
+  ]);
+  assert.deepEqual([reply.part, texts(reply)], [undefined, [text('Found it.')]]);
+});
+
 test('events before the loaded history belong to no turn', () => {
   const events = [reply('2', 'Earlier.'), reply('201', 'Reading.', true), reply('202', 'Done.')];
   const items = chatItems([...events, turnEnd('203')], '201');
