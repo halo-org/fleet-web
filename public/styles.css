@@ -1064,6 +1064,23 @@ h1 {
   color: var(--muted);
   font-size: 12px;
 }
+/* A message from a background task is a quiet note, not the person's bubble. */
+.message.task {
+  padding-left: 13px;
+  border-left: 2px solid var(--line);
+}
+.message.task .message-label svg {
+  width: 14px;
+  height: 14px;
+  margin: 0 -3px;
+  color: var(--faint);
+}
+.message.task .message-body {
+  color: var(--muted);
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.6;
+}
 .markdown {
   font-size: 15px;
   line-height: 1.7;
@@ -1495,6 +1512,23 @@ summary.trace-line:active,
 }
 .trace-row[data-kind='input'] .trace-symbol {
   color: var(--accent-text);
+}
+.trace-row[data-kind='task'] .trace-symbol {
+  color: var(--faint);
+}
+.trace-origin {
+  max-width: calc(100% + 10px);
+  margin: 0 0 4px -10px;
+}
+.trace-origin > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-origin svg:last-child {
+  width: 12px;
+  height: 12px;
+  color: var(--faint);
 }
 .trace-row[data-kind='reasoning'] > .trace-line,
 .trace-row[data-kind='compaction'] > .trace-line,

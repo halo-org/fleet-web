@@ -2503,6 +2503,8 @@ for (const button of $('agent-shelf').children)
   button.onclick = () =>
     showAgents(button.dataset.view === sidebarView ? 'pending' : button.dataset.view);
 $('background').addEventListener('click', showCall);
+// A message from a background task leads to the call that sent it.
+$('events').addEventListener('click', showCall);
 // The header of a call's Subagents page returns to the call. Back returns to where the reader was.
 $('header-parent').addEventListener('click', (event) => {
   const modified =

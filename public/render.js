@@ -1,5 +1,6 @@
 import { enter, toggleOpen } from './motion.js';
 import { waitingStatus } from './stalled.js';
+import { messageCall } from './queue.js';
 import { compare } from './state.js';
 import { blobUrl } from './uploads.js';
 import { Marked, marked } from '/vendor/marked.js';
@@ -23,6 +24,7 @@ const paths = {
   compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-3 5-5 3 3-5 5-3Z"/>',
   spark: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  dot: '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   edit: '<path d="m14 5 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14v6Z"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
@@ -262,9 +264,21 @@ export function contentImages(content = []) {
     });
 }
 
-function userMessage(text, content = []) {
-  const element = node('article', 'message user');
-  element.setAttribute('aria-label', 'Your message');
+/**
+ * A message the agent received: the person's own, or one from a background task, which reads
+ * as a quiet note rather than as something they wrote.
+ */
+function inputMessage(content = [], origin) {
+  const text = contentText(content.filter((block) => block.type !== 'image'));
+  const task = messageCall(origin) !== null;
+  const element = node('article', `message ${task ? 'task' : 'user'}`);
+  element.setAttribute('aria-label', task ? 'Message from a background task' : 'Your message');
+  if (task) {
+    const label = node('div', 'message-label');
+    label.setAttribute('aria-hidden', 'true');
+    label.append(icon('dot'), 'Background task');
+    element.append(label);
+  }
   element.append(node('div', 'message-body', text), ...contentImages(content));
   return element;
 }
@@ -398,10 +412,7 @@ function renderEvent(event) {
   const payload = event.payload;
   switch (payload.type) {
     case 'input':
-      return userMessage(
-        contentText(payload.content.filter((block) => block.type !== 'image')),
-        payload.content,
-      );
+      return inputMessage(payload.content, payload.origin);
     case 'model_response':
       return assistantMessage(payload.output);
     case 'tool_result': {
@@ -652,16 +663,17 @@ export function renderPreview(container, preview) {
   );
 }
 
-function tracePending(label, text) {
+function tracePending(text, task) {
+  const label = task ? 'Pending from a background task' : 'Pending';
   const element = node('div', 'trace-line trace-pending');
   element.setAttribute('aria-label', `${label}: ${text}`);
   const symbol = node('span', 'trace-symbol');
-  symbol.append(icon('clock'));
+  symbol.append(icon(task ? 'dot' : 'clock'));
   symbol.title = label;
   element.append(
     symbol,
     node('span', 'trace-summary', text.replaceAll(/\s+/g, ' ').slice(0, 400)),
-    node('span', 'trace-outcome', label),
+    node('span', 'trace-outcome', 'Pending'),
   );
   return element;
 }
@@ -679,16 +691,14 @@ export function renderPending(container, messages, trace, live = false) {
   const added = [];
   let position = container.firstElementChild;
   for (const message of messages) {
-    const signature = `${trace}:${JSON.stringify(message.content)}`;
+    const task = messageCall(message.origin) !== null;
+    const signature = `${trace}:${task}:${JSON.stringify(message.content)}`;
     let element = old.get(message.id);
     if (element?.signature !== signature) {
       if (live && !element) added.push(message.id);
       element = trace
-        ? tracePending('Pending', contentText(message.content))
-        : userMessage(
-            contentText(message.content.filter((block) => block.type !== 'image')),
-            message.content,
-          );
+        ? tracePending(contentText(message.content), task)
+        : inputMessage(message.content, message.origin);
       element.signature = signature;
       element.dataset.id = message.id;
     }
@@ -718,13 +728,17 @@ function queuedSummary(content) {
   return { text: text.slice(0, 400), extras: extras.join(', ') };
 }
 
-/** One line per queued message, keyed by ID so existing rows stay put. */
+/**
+ * One line per queued message, keyed by ID so existing rows stay put. Messages from background
+ * tasks are marked with a dot in place of the clock.
+ */
 export function renderQueue(container, messages) {
   const old = new Map([...container.children].map((element) => [element.dataset.id, element]));
   const keep = new Set();
   let position = container.firstElementChild;
   for (const message of messages) {
-    const signature = JSON.stringify(message.content);
+    const task = messageCall(message.origin) !== null;
+    const signature = `${task}:${JSON.stringify(message.content)}`;
     let row = old.get(message.id);
     if (row?.signature !== signature) {
       const { text, extras } = queuedSummary(message.content);
@@ -732,7 +746,9 @@ export function renderQueue(container, messages) {
       row.dataset.id = message.id;
       row.signature = signature;
       row.title = text || extras;
-      row.append(icon('clock'), node('span', 'queued-text', text || extras));
+      row.append(icon(task ? 'dot' : 'clock'));
+      if (task) row.append(node('span', 'sr-only', 'From a background task: '));
+      row.append(node('span', 'queued-text', text || extras));
       if (text && extras) row.append(node('span', 'queued-extras', extras));
     }
     keep.add(row);

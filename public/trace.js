@@ -1,3 +1,4 @@
+import { messageCall } from './queue.js';
 import { compare } from './state.js';
 import { briefEntries, briefValue, compactText } from './values.js';
 
@@ -249,7 +250,15 @@ export function traceRows(
         break;
       case 'input': {
         const text = contentText(payload.content);
-        rows.push({ ...base, text, summary: compactText(text) || 'Empty message' });
+        const call = messageCall(payload.origin);
+        // A message from a background task names the call that sent it, once that is known.
+        const from = call !== null && { id: call, ...callName(ordered, tools, call) };
+        rows.push({
+          ...base,
+          text,
+          summary: compactText(text) || 'Empty message',
+          ...(from && { from, name: from.name }),
+        });
         break;
       }
       case 'turn_end':
