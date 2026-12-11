@@ -306,7 +306,7 @@ function isImage(block) {
   }
 }
 
-/** Whether chat shows `event` as an agent message, which a completed turn may fold. */
+/** Whether chat shows `event` as an agent message, which a turn may fold. */
 function isUpdate(event) {
   const payload = event.payload;
   if (payload.type === 'model_response') return hasText(payload.output);
@@ -347,12 +347,17 @@ function messages(event, shows) {
   }));
 }
 
-function turnItems(turn, shows) {
+/** Events that begin a turn, unlike the result of a call that outlived the turn before. */
+const begins = (event) => ['input', 'model_response', 'compaction'].includes(event.payload.type);
+
+function turnItems(turn, shows, superseded) {
   const end = turn.at(-1);
   const items = turn.flatMap((event) => messages(event, shows));
   const response = turn.findLast((event) => event.payload.type === 'model_response');
-  const final = items.findLastIndex((item) => item.cursor === response?.cursor);
-  if (end?.payload.reason !== 'completed' || final < 0 || !isUpdate(items[final])) return items;
+  let final = items.findLastIndex((item) => item.cursor === response?.cursor);
+  // An interrupted turn has no final reply. Once another turn has begun, it folds up to its marker.
+  if (end?.payload.reason === 'interrupted' && superseded) final = items.length - 1;
+  else if (end?.payload.reason !== 'completed' || final < 0 || !isUpdate(items[final])) return items;
   const folded = [];
   let run = [];
   const close = (key) => {
@@ -373,24 +378,26 @@ function turnItems(turn, shows) {
 
 /**
  * What chat shows for `events`, in order: messages, and folds of the agent's messages before
- * the final reply of a completed turn, its last run of text. Messages from the user and
- * compaction markers stay out of folds. A fold is keyed by the cursor of the event after it.
- * Events before `from`, the start of the history loaded in pages, arrived alone and belong to
- * no known turn. `shows` says whether a run of text shows anything.
+ * the final reply of a completed turn, its last run of text, or before the marker of an
+ * interrupted turn once another turn has begun. Messages from the user and compaction markers
+ * stay out of folds. A fold is keyed by the cursor of the event after it. Events before `from`,
+ * the start of the history loaded in pages, arrived alone and belong to no known turn. `shows`
+ * says whether a run of text shows anything.
  */
 export function chatItems(events, from = '0', shows = hasRunText) {
   const items = [];
   let turn = [];
-  for (const event of events) {
+  const last = events.findLastIndex(begins);
+  events.forEach((event, index) => {
     if (compare(event.cursor, from) < 0) {
       items.push(...messages(event, shows));
-      continue;
+      return;
     }
     turn.push(event);
-    if (event.payload.type !== 'turn_end') continue;
-    items.push(...turnItems(turn, shows));
+    if (event.payload.type !== 'turn_end') return;
+    items.push(...turnItems(turn, shows, last > index));
     turn = [];
-  }
+  });
   return [...items, ...turn.flatMap((event) => messages(event, shows))];
 }
 

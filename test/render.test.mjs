@@ -120,3 +120,24 @@ test('turns that did not complete with a shown reply keep their messages', () =>
   for (const events of [working, interrupted, blank, unshown])
     assert.ok(chatItems(events).every((item) => !item.fold));
 });
+
+test('an interrupted turn folds up to its marker once another turn begins', () => {
+  const interrupted = [
+    input('1'),
+    reply('2', 'Reading the file.', true),
+    result('3'),
+    reply('4', 'Checking the tests.', true),
+    turnEnd('5', 'interrupted'),
+  ];
+  // A call that outlived the turn does not begin another.
+  assert.ok(chatItems([...interrupted, result('6')]).every((item) => !item.fold));
+
+  const items = chatItems([...interrupted, result('6'), input('7')]);
+  assert.deepEqual(cursors(items), ['1', ['2', '3', '4'], '5', '6', '7']);
+  assert.equal(items[1].fold, '5');
+
+  // A response or compaction begins one too, whether or not it shows anything.
+  const silent = { cursor: '7', payload: { type: 'model_response', output: [] } };
+  const compaction = { cursor: '7', payload: { type: 'compaction' } };
+  for (const next of [silent, compaction]) assert.equal(chatItems([...interrupted, next])[1].fold, '5');
+});
