@@ -25,6 +25,7 @@ const paths = {
   spark: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   dot: '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>',
+  grip: '<g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></g>',
   check: '<path d="m5 12 4 4L19 6"/>',
   edit: '<path d="m14 5 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14v6Z"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
@@ -710,53 +711,6 @@ export function renderPending(container, messages, trace, live = false) {
     if (!keep.has(element)) element.remove();
     else if (added.includes(element.dataset.id)) enter(element);
   }
-}
-
-function queuedSummary(content) {
-  const text = content
-    .filter((block) => block.type === 'text')
-    .map((block) => block.text)
-    .join(' ')
-    .replaceAll(/\s+/g, ' ')
-    .trim();
-  const images = content.filter((block) => block.type === 'image').length;
-  const other = content.filter((block) => !['text', 'image'].includes(block.type)).length;
-  const extras = [
-    images && (images === 1 ? '1 image' : `${images} images`),
-    other && (other === 1 ? '1 attachment' : `${other} attachments`),
-  ].filter(Boolean);
-  return { text: text.slice(0, 400), extras: extras.join(', ') };
-}
-
-/**
- * One line per queued message, keyed by ID so existing rows stay put. Messages from background
- * tasks are marked with a dot in place of the clock.
- */
-export function renderQueue(container, messages) {
-  const old = new Map([...container.children].map((element) => [element.dataset.id, element]));
-  const keep = new Set();
-  let position = container.firstElementChild;
-  for (const message of messages) {
-    const task = messageCall(message.origin) !== null;
-    const signature = `${task}:${JSON.stringify(message.content)}`;
-    let row = old.get(message.id);
-    if (row?.signature !== signature) {
-      const { text, extras } = queuedSummary(message.content);
-      row = node('li', 'queued-message');
-      row.dataset.id = message.id;
-      row.signature = signature;
-      row.title = text || extras;
-      row.append(icon(task ? 'dot' : 'clock'));
-      if (task) row.append(node('span', 'sr-only', 'From a background task: '));
-      row.append(node('span', 'queued-text', text || extras));
-      if (text && extras) row.append(node('span', 'queued-extras', extras));
-    }
-    keep.add(row);
-    if (row !== position) container.insertBefore(row, position);
-    position = row.nextElementSibling;
-  }
-  for (const element of [...container.children]) if (!keep.has(element)) element.remove();
-  container.hidden = !keep.size;
 }
 
 export function relativeTime(time) {

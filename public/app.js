@@ -16,6 +16,8 @@ import { collapse, enter, glide, leave, removeClosed, slide } from './motion.js'
 import { dismissNotifications, enableNotifications } from './notifications.js';
 import { request, prepareWrite, write, subscribe, newId } from './api.js';
 import { AgentList, Conversation, compare, minimum } from './state.js';
+import { QueueChanges, unsupported } from './queue.js';
+import { QueueView } from './queue-view.js';
 import { RolePicker } from './roles.js';
 import { closeProviders, openProviders } from './connections.js';
 import { providerRoute } from './providers.js';
@@ -61,7 +63,6 @@ import {
   renderEvents,
   renderPreview,
   renderPending,
-  renderQueue,
   renderAgentList,
   renderConfirmation,
   isOpen,
@@ -133,6 +134,20 @@ const inboxMenu = enableMenu({
 const connectivity = new Connectivity(renderStatus);
 const attachments = new Attachments($('attachments'), draftKey, renderHeader, toast);
 const rolePicker = new RolePicker($('role-picker'), readLocal('role', ''), renderHeader);
+// Changes to queued messages by agent. They outlive a visit, so that they reach Fleet in order.
+const queues = new Map();
+const queueView = new QueueView($('queued-messages'), {
+  edit: (id, content) => changeQueue(focused.id, 'edit', id, (queue) => queue.edit(id, content)),
+  retry: (id) => {
+    const failed = queueOf(focused.id).failed('edit', id);
+    return failed ? changeQueue(focused.id, 'edit', id, (queue) => queue.send(failed)) : false;
+  },
+  cancel: (id) => queues.get(focused.id)?.forget(queues.get(focused.id).failed('edit', id)),
+  remove: (id) => changeQueue(focused.id, 'remove', id, (queue) => queue.remove(id)),
+  move: (id, before) => changeQueue(focused.id, 'move', id, (queue) => queue.move(id, before)),
+  describe: queueError,
+  leave: () => $('composer').focus({ preventScroll: true }),
+});
 const delivery = enableDeliveryChoice({
   button: $('send'),
   menu: $('delivery'),
@@ -1010,10 +1025,8 @@ function scheduleRender(updateEvents = true) {
       trace,
       focused.positioned,
     );
-    renderQueue(
-      $('queued-messages'),
-      pending.filter((message) => message.mode === 'queue'),
-    );
+    const queued = pending.filter((message) => message.mode === 'queue');
+    queueView.render(queues.get(focused.id)?.apply(queued) ?? queued, !isSubagent());
     // Async calls can outlive the turn, so they do not keep its spinner.
     const tools = log.tools.values().filter((tool) => !tool.is_async);
     const compacting = log.preview?.status === 'compacting';
@@ -1379,7 +1392,9 @@ async function openAgent(id, call, fromSubagents = false) {
         signal: controller.signal,
       });
   }
+  const left = focused?.id;
   focused = view;
+  if (left !== undefined) retireQueue(left);
   stopGlide();
   following = false;
   dismissNotifications(id);
@@ -1389,7 +1404,7 @@ async function openAgent(id, call, fromSubagents = false) {
   $('preview').replaceChildren();
   $('preview').signature = undefined;
   $('pending-messages').replaceChildren();
-  renderQueue($('queued-messages'), []);
+  queueView.reset();
   $('working-indicator').hidden = true;
   $('stall-notice').hidden = true;
   $('background-hint').hidden = true;
@@ -1812,8 +1827,9 @@ function route() {
   const view = focused;
   focused?.controller.abort();
   focused = null;
+  if (view) retireQueue(view.id);
   stopGlide();
-  renderQueue($('queued-messages'), []);
+  queueView.reset();
   $('composer').value = drafts.new || '';
   $('composer').placeholder = 'Describe your task…';
   $('jump-latest').hidden = true;
@@ -2117,6 +2133,53 @@ async function sendMessage(event) {
   }
 }
 
+function queueOf(agent) {
+  if (!queues.has(agent))
+    queues.set(
+      agent,
+      new QueueChanges(agent, (read) => {
+        if (focused?.id !== agent) return retireQueue(agent);
+        if (read) focused.log.messagePage(read.data, read.revision);
+        scheduleRender(false);
+      }),
+    );
+  return queues.get(agent);
+}
+
+/** Forgets an agent's changes to its queued messages once none is left. */
+function retireQueue(agent) {
+  if (focused?.id !== agent && !queues.get(agent)?.changes.length) queues.delete(agent);
+}
+
+/**
+ * Makes a change to a queued message of `agent`, and shows it. A failed change says so, with
+ * Retry when its result is uncertain. An edit's error shows in its field while that is open.
+ */
+function changeQueue(agent, kind, id, change) {
+  const queue = queueOf(agent);
+  const result = change(queue).finally(() => {
+    if (focused?.id === agent) scheduleRender(false);
+  });
+  scheduleRender(false);
+  result.catch((error) => {
+    if (kind === 'edit' && focused?.id === agent && queueView.editing?.id === id) return;
+    const failed = queue.failed(kind, id);
+    const retry = () => {
+      if (queue.failed(kind, id) === failed) changeQueue(agent, kind, id, () => queue.send(failed));
+    };
+    toast(queueError(error, kind), failed && { label: 'Retry', run: retry }, agent);
+  });
+  return result;
+}
+
+function queueError(error, kind) {
+  if (unsupported(error))
+    return `This version of Fleet can’t ${kind === 'move' ? 'reorder' : kind} queued messages.`;
+  if (!error.uncertain) return error.message;
+  const change = { edit: 'edit', remove: 'removal', move: 'move' }[kind];
+  return `Could not confirm the ${change}. Retry to confirm it.`;
+}
+
 function titleError(message) {
   $('title-error').textContent = message;
   $('title-error').hidden = !message;
@@ -2361,6 +2424,7 @@ function agentsRemoved(ids, elsewhere = false) {
 /** Other windows share local storage, so only this agent's entries change there. */
 function forgetAgent(id) {
   agentsKnown.delete(id);
+  queues.delete(id);
   delete drafts[id];
   const saved = readLocal('drafts', {});
   if (Object.hasOwn(saved, id)) {

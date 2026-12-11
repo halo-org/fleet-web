@@ -170,6 +170,14 @@ export class Conversation {
     this.discardCommittedPreview();
   }
 
+  /** A read of the pending messages, which leaves out those no longer pending. */
+  messagePage(messages, revision) {
+    const listed = new Set(messages.map((message) => message.id));
+    for (const id of this.messages.records.keys())
+      if (!listed.has(id)) this.messages.set(id, null, revision);
+    for (const message of messages) this.messages.set(message.id, message, revision);
+  }
+
   /** A read of the pending tool calls. */
   toolCallPage(tools, revision) {
     this.tools.snapshot(tools, revision);

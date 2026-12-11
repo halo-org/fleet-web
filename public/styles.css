@@ -826,6 +826,7 @@ h1 {
   border-color: var(--faint);
 }
 .queued-messages {
+  position: relative;
   margin: 0 14px;
   padding: 3px 0;
   list-style: none;
@@ -839,19 +840,54 @@ h1 {
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
+/* An open message shows its whole text, and an edit its field, with room to read them. */
+.queued-messages:has(.open) {
+  max-height: min(320px, 40dvh);
+}
 .main.inspecting .queued-messages {
   border-bottom: 1px solid var(--line);
   border-radius: var(--radius-lg);
 }
 .queued-message {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 30px;
-  padding: 0 14px;
   color: var(--muted);
   font-size: 12px;
   animation: rise-in 0.14s var(--ease-out);
+  transition: opacity var(--quick);
+}
+.queued-message.removing {
+  opacity: 0.5;
+}
+.queued-line {
+  display: flex;
+  align-items: stretch;
+}
+.queued-summary {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 14px;
+  border-radius: var(--radius);
+  color: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+.queued-summary:focus-visible {
+  outline-offset: -2px;
+}
+.queued-summary:disabled {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .queued-summary:hover:not(:disabled) {
+    color: var(--text);
+  }
+}
+.queued-mark {
+  display: inline-flex;
+  flex-shrink: 0;
 }
 .queued-message svg {
   flex-shrink: 0;
@@ -870,6 +906,130 @@ h1 {
   flex-shrink: 0;
   color: var(--muted);
   font-size: 11px;
+}
+.queued-message.open .queued-summary {
+  align-items: flex-start;
+  padding-block: 7px 3px;
+  color: var(--text);
+}
+.queued-message.open .queued-mark {
+  margin-top: 2px;
+}
+.queued-message.open .queued-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* The handle is for pointers and touch. Keys and the open line's buttons move messages too. */
+.queued-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  flex-shrink: 0;
+  cursor: grab;
+  touch-action: none;
+}
+.queued-message.open .queued-handle {
+  align-items: flex-start;
+  padding-top: 8px;
+}
+.queued-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 4px 22px;
+}
+.queued-actions .text-button {
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.queued-moves {
+  display: flex;
+  margin-left: auto;
+}
+.queued-moves .icon-button {
+  width: 30px;
+  height: 30px;
+}
+.queued-moves svg {
+  width: 15px;
+  height: 15px;
+}
+.queued-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 5px 8px 7px;
+}
+.queued-input {
+  display: block;
+  width: 100%;
+  min-height: 60px;
+  max-height: min(200px, 30dvh);
+  field-sizing: content;
+  resize: none;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.queued-input:focus {
+  border-color: var(--faint);
+}
+.queued-error {
+  margin: 0 2px;
+  color: var(--danger);
+  font-size: 12px;
+}
+.queued-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.queued-edit-actions .text-button,
+.queued-edit-actions .primary-button {
+  min-height: 32px;
+  padding: 5px 12px;
+}
+/* While a message is dragged, the others make room for it. */
+.queued-messages.reordering {
+  user-select: none;
+  cursor: grabbing;
+}
+.reordering .queued-message {
+  position: relative;
+  transition: transform var(--quick) var(--ease-out);
+}
+.reordering .queued-message.dragging {
+  z-index: 1;
+  transition: none;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+.reordering .queued-handle {
+  cursor: grabbing;
+}
+@media (pointer: coarse) {
+  .queued-summary {
+    min-height: 40px;
+  }
+  .queued-handle {
+    width: 44px;
+  }
+  .queued-actions .text-button,
+  .queued-edit-actions .text-button,
+  .queued-edit-actions .primary-button {
+    min-height: 40px;
+  }
+  .queued-moves .icon-button {
+    width: 40px;
+    height: 40px;
+  }
 }
 #composer {
   display: block;
