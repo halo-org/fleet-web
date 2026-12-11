@@ -855,13 +855,12 @@ function renderHistory(view) {
       !$('preview').childElementCount &&
       !$('pending-messages').childElementCount;
     const from = view.log.ranges.length ? minimum(view.log.ranges.map((range) => range.from)) : '0';
-    const formed = renderEvents($('events'), view.events || [], view.folds, {
+    return renderEvents($('events'), view.events || [], view.folds, {
       from,
       live,
       reading,
       preview: $('preview'),
     });
-    settleFolds(formed);
   }
 }
 
@@ -881,24 +880,78 @@ function settleFolds(formed) {
   if (!last) return;
   const view = scrollArea.getBoundingClientRect();
   const holdEnd = following || last.top < view.top;
+  let shrink = 0;
+  let clock = null;
   for (const { element, top, bottom } of formed) {
     if (element.open) continue;
     const height = holdEnd ? bottom - Math.max(top, view.top) : Math.min(bottom, view.bottom) - top;
-    collapse(element, height, holdEnd);
+    const by = collapse(element, height, holdEnd);
+    if (by) clock ??= element.getAnimations()[0];
+    shrink += by;
   }
-  if (holdEnd) holdBottom(last.element, last.bottom);
+  if (holdEnd) holdBottom(last.element, last.bottom, shrink, clock);
 }
 
-/** Keeps `element`'s bottom at `bottom` in the view while it animates, until the reader scrolls. */
-function holdBottom(element, bottom) {
+/** Space after the conversation while folds close, so that the view is not pulled to its end. */
+let foldSpace = null;
+
+/**
+ * Keeps `element`'s bottom at `bottom` in the view while folds above it close by `shrink`
+ * pixels on `clock`, until the reader scrolls. Where the view cannot scroll back that far, it
+ * scrolls back the same share of each step, and the element rises the rest of the way as they
+ * close rather than all at once after the view stops. Space after the conversation keeps its
+ * length meanwhile, starting with what left its end, such as the working indicator, and the
+ * browser's own anchoring stays out of the way.
+ */
+function holdBottom(element, bottom, shrink, clock) {
+  foldSpace?.cancel();
+  foldSpace = null;
+  scrollArea.style.overflowAnchor = '';
+  const wanted = element.getBoundingClientRect().bottom - bottom;
+  const before = scrollArea.scrollTop;
+  const left = clock
+    ? Math.max(0, wanted - (scrollArea.scrollHeight - scrollArea.clientHeight - before))
+    : 0;
+  const start = Math.max(0, before + wanted);
+  const total = shrink + left;
+  const share = total > start ? start / total : 1;
+  const conversation = $('conversation');
+  const padding = parseFloat(getComputedStyle(conversation).paddingBottom);
+  const space = clock
+    ? (foldSpace = conversation.animate(
+        [
+          { paddingBottom: `${padding + left}px` },
+          { paddingBottom: `${padding + total * (1 - share)}px` },
+        ],
+        clock.effect.getTiming(),
+      ))
+    : null;
+  scrollArea.scrollTop = start;
+  lastScrollTop = scrollArea.scrollTop;
+  if (!space) return;
+  scrollArea.style.overflowAnchor = 'none';
+  const end = () => {
+    scrollArea.style.overflowAnchor = '';
+    updateJump();
+  };
   let top = scrollArea.scrollTop;
   const hold = () => {
-    if (Math.abs(scrollArea.scrollTop - top) > 1 || !element.isConnected) return;
-    scrollArea.scrollTop += element.getBoundingClientRect().bottom - bottom;
+    if (foldSpace !== space) return;
+    if (!element.isConnected) {
+      space.cancel();
+      return end();
+    }
+    const target = start - total * share * (clock.effect.getComputedTiming().progress ?? 1);
+    // The browser keeps the view within what is left, as it does when it gives the space back.
+    const kept = Math.min(top, scrollArea.scrollHeight - scrollArea.clientHeight);
+    const at = scrollArea.scrollTop;
+    if (Math.abs(at - kept) > 1 && Math.abs(at - target) > 1) return end();
+    scrollArea.scrollTop = target;
     top = lastScrollTop = scrollArea.scrollTop;
-    if (element.getAnimations().length) requestAnimationFrame(hold);
+    if (clock.playState === 'running') requestAnimationFrame(hold);
+    else end();
   };
-  hold();
+  requestAnimationFrame(hold);
 }
 
 /** Running async calls, listed in Trace only. */
@@ -945,7 +998,8 @@ function scheduleRender(updateEvents = true) {
     const anchor = trace && !following ? traceAnchor() : null;
     const log = focused.log;
     if (eventsChanged) focused.events = log.orderedEvents();
-    if (trace || eventsChanged) renderHistory(focused);
+    // Folds settle once everything else has changed, from where their messages were.
+    const formed = (trace || eventsChanged) && renderHistory(focused);
     eventsChanged = false;
     const events = focused.events || [];
     renderPreview($('preview'), trace ? null : log.preview);
@@ -1012,6 +1066,7 @@ function scheduleRender(updateEvents = true) {
       !!working ||
       !!background.length ||
       !!stall.notice;
+    if (formed) settleFolds(formed);
     renderHeader();
     if (!focused.positioned) {
       focused.positioned = true;

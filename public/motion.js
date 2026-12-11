@@ -37,12 +37,12 @@ export function glide(element, from) {
  * Closes `details` from showing `height` pixels of its content to its summary alone. The content
  * fades and is cut off from its start, or from its end without `fromStart`, so what stays in
  * view does not move. The summary fades in once the content has faded out, so the two never
- * overlap.
+ * overlap. Returns how far it closes as it animates, or 0 when it closes at once.
  */
 export function collapse(details, height, fromStart = true) {
   const [summary, content] = details.children;
   const closed = summary.offsetHeight;
-  if (reduced.matches || !details.animate || height <= closed) return;
+  if (reduced.matches || !details.animate || height <= closed) return 0;
   details.classList.add('collapsing');
   details.open = true;
   const full = content.offsetHeight;
@@ -63,6 +63,7 @@ export function collapse(details, height, fromStart = true) {
     details.open = false;
   };
   shrink.finished.then(done, done);
+  return height - closed;
 }
 
 /**
