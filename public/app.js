@@ -977,7 +977,7 @@ function scheduleRender(updateEvents = true) {
               !row.call.is_async &&
               !log.tools.get(row.call.id)?.is_async),
         )
-      : !!$('preview').childElementCount;
+      : $('preview').lastElementChild?.done === false;
     $('working-indicator').hidden =
       !working || (visibleActivity && !log.activity.interrupt_pending && !compacting);
     // Chat says that work goes on, not how. Trace names the running tools.
