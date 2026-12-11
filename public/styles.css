@@ -1697,7 +1697,7 @@ summary.trace-line:active,
   display: none;
 }
 .turn-fold-summary:active,
-.turn-fold[open]:not(.collapsing) > .turn-fold-summary {
+.turn-fold[open]:not(.collapsing, .closing) > .turn-fold-summary {
   color: var(--text);
 }
 .turn-fold-summary:active {
@@ -1718,10 +1718,11 @@ summary.trace-line:active,
   height: 10px;
   transition: transform var(--quick) var(--ease-out);
 }
-.turn-fold[open]:not(.collapsing) .turn-fold-chevron svg {
+.turn-fold[open]:not(.collapsing, .closing) .turn-fold-chevron svg {
   transform: rotate(90deg);
 }
 .turn-fold[open]:not(.collapsing) > .turn-fold-body {
+  display: flow-root;
   margin: 12px 0 0 1px;
   padding-left: 18px;
   border-left: 1px solid var(--line);
@@ -1729,8 +1730,14 @@ summary.trace-line:active,
 .turn-fold-body > :last-child {
   margin-bottom: 0;
 }
+/* Cut off above and below, keeping the summary's highlight beside the text whole. */
 .turn-fold.collapsing {
-  overflow: clip;
+  overflow-x: visible;
+  overflow-y: clip;
+}
+/* Cut off below only, keeping the summary's focus ring and highlight whole. */
+.turn-fold:is(.opening, .closing) {
+  clip-path: inset(-8px -100vw 0 -100vw);
 }
 .turn-fold.collapsing > .turn-fold-summary {
   pointer-events: none;

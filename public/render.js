@@ -1,4 +1,4 @@
-import { enter } from './motion.js';
+import { enter, toggleOpen } from './motion.js';
 import { waitingStatus } from './stalled.js';
 import { compare } from './state.js';
 import { blobUrl } from './uploads.js';
@@ -423,6 +423,9 @@ function renderEvent(event) {
   }
 }
 
+/** Whether a fold is open, or opening, rather than closed or closing. */
+export const isOpen = (fold) => fold.open && !fold.classList.contains('closing');
+
 function createFold(expanded) {
   const element = node('details', 'turn-fold');
   const summary = node('summary', 'turn-fold-summary');
@@ -436,6 +439,15 @@ function createFold(expanded) {
     if (!element.isConnected || element.classList.contains('collapsing')) return;
     if (element.open) expanded.add(element.dataset.fold);
     else expanded.delete(element.dataset.fold);
+  });
+  // A fold opens and closes with motion, and keeps the reader's choice from the start.
+  summary.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (element.classList.contains('collapsing')) return;
+    const open = !isOpen(element);
+    if (open) expanded.add(element.dataset.fold);
+    else expanded.delete(element.dataset.fold);
+    toggleOpen(element, open);
   });
   return element;
 }

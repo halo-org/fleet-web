@@ -64,6 +64,36 @@ export function collapse(details, height, fromStart = true) {
 }
 
 /**
+ * Opens `details` or closes it, growing from its summary as its content fades in, or the
+ * reverse. A change of direction goes on from what shows, and the content takes no input as it
+ * goes.
+ */
+export function toggleOpen(details, open) {
+  const [summary, content] = details.children;
+  const height = details.getBoundingClientRect().height;
+  const opacity = Number(getComputedStyle(content).opacity);
+  for (const animation of details.getAnimations({ subtree: true })) animation.cancel();
+  details.classList.remove('opening', 'closing');
+  details.open = true;
+  content.inert = !open;
+  if (reduced.matches || !details.animate) {
+    details.open = open;
+    return;
+  }
+  const to = open ? details.offsetHeight : summary.offsetHeight;
+  details.classList.add(open ? 'opening' : 'closing');
+  const timing = { duration: 260, easing: easeOut };
+  const size = details.animate([{ height: `${height}px` }, { height: `${to}px` }], timing);
+  content.animate([{ opacity }, { opacity: open ? 1 : 0 }], timing);
+  const done = () => {
+    if (!details.classList.contains(open ? 'opening' : 'closing')) return;
+    details.classList.remove('opening', 'closing');
+    details.open = open;
+  };
+  size.finished.then(done, done);
+}
+
+/**
  * Slides a docked panel between the margins it has before and after `change`, taking its
  * neighbor along. A slide in progress is reversed from where it has reached.
  */

@@ -64,6 +64,7 @@ import {
   renderQueue,
   renderAgentList,
   renderConfirmation,
+  isOpen,
 } from './render.js';
 
 const $ = (id) => document.getElementById(id);
@@ -767,11 +768,6 @@ function rememberView() {
   const subagents = document.activeElement?.closest('.trace-subagents');
   const row = subagents && $('events').contains(subagents) ? subagents.closest('.trace-row') : null;
   const element = row || traceAnchor()[0]?.element;
-  // A fold opened or closed just now has not told its toggle yet.
-  if (!trace)
-    for (const fold of $('events').querySelectorAll(':scope > .turn-fold:not(.collapsing)'))
-      if (fold.open) focused.folds.add(fold.dataset.fold);
-      else focused.folds.delete(fold.dataset.fold);
   bookmarks.set(focused.id, {
     trace,
     expanded: new Set(focused.traceExpanded),
@@ -2460,15 +2456,21 @@ $('header-parent').addEventListener('click', (event) => {
 });
 $('trace').onclick = toggleTrace;
 // Opening a row's details or a fold is reading, so new activity stops pulling the view to the end.
-$('events').addEventListener('click', (event) => {
-  const row = event.target.closest('summary')?.parentElement;
-  if (!row?.matches('.trace-row, .turn-fold') || row.open) return;
-  stopGlide();
-  scrolledBack = true;
-  if (!following) return;
-  following = seekingEnd = false;
-  updateJump();
-});
+// This runs first, while the row is as it was.
+$('events').addEventListener(
+  'click',
+  (event) => {
+    const row = event.target.closest('summary')?.parentElement;
+    if (!row?.matches('.trace-row, .turn-fold')) return;
+    if (row.matches('.turn-fold') ? isOpen(row) : row.open) return;
+    stopGlide();
+    scrolledBack = true;
+    if (!following) return;
+    following = seekingEnd = false;
+    updateJump();
+  },
+  true,
+);
 function chooseInbox(choice) {
   inboxMenu.close();
   $('inbox-button').focus({ preventScroll: true });
