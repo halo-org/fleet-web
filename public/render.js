@@ -496,16 +496,22 @@ export function renderEvents(
       for (const message of element.body.children) old.set(message.dataset.key, message);
     }
   }
-  // The response that answers the one in progress showed its messages in progress, matched
-  // from the last.
+  // The response that answers the one in progress showed its messages in progress, run by run.
   const streamed = new Map();
   const newest = events.findLast((event) => event.payload.type === 'model_response');
   if (newest && preview?.dataset.after && compare(newest.cursor, preview.dataset.after) > 0) {
-    const parts = messages(newest, shows);
-    const count = Math.min(parts.length, preview.childElementCount);
-    const shown = [...preview.children].slice(-count);
-    parts.slice(-count).forEach((part, index) => streamed.set(keyOf(part), shown[index]));
+    const keys = new Set(messages(newest, shows).map(keyOf));
+    for (const message of preview.children) {
+      const run = Number(message.dataset.run);
+      const key = run ? `${newest.cursor}:${run}` : newest.cursor;
+      if (keys.has(key)) streamed.set(key, message);
+    }
   }
+  // Focus in a message in progress moves to the same control in the message that answers it.
+  const [focusKey, focusMessage] =
+    [...streamed].find(([, message]) => message.contains(document.activeElement)) ?? [];
+  const focusIndex =
+    focusMessage && [...focusMessage.querySelectorAll('a, button')].indexOf(document.activeElement);
   const shown = (event) => {
     const key = keyOf(event);
     const signature = JSON.stringify(event);
@@ -575,6 +581,14 @@ export function renderEvents(
   const added = live && old.size ? elements.slice(elements.findLastIndex(known) + 1) : [];
   arrange(container, elements);
   for (const element of added) if (!element.known) enter(element);
+  if (focusKey) {
+    const message = container.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
+    const fold = message?.closest('.turn-fold:not([open])');
+    const control = fold
+      ? fold.firstElementChild
+      : message?.querySelectorAll('a, button')[Math.max(focusIndex, 0)];
+    control?.focus({ preventScroll: true });
+  }
   for (const entry of formed) {
     if (entry.margin) entry.bottom -= parseFloat(getComputedStyle(entry.element).marginBottom) || 0;
     delete entry.margin;
@@ -582,9 +596,19 @@ export function renderEvents(
   return formed;
 }
 
+/** Gives a message in progress the actions of a finished one, once its `run` has ended. */
+function finish(message, run) {
+  message.setAttribute('aria-label', 'Agent response');
+  const text = run.map((block) => block.text).join('\n\n');
+  const actions = message.querySelector(':scope > .message-actions');
+  if (text) actions.append(copyButton(text, 'Copy response'));
+  message.done = true;
+}
+
 /**
- * Draws the response in progress, a message for each run of its text that shows something. Runs
- * that did not change keep their elements, and with them focus and selection.
+ * Draws the response in progress, a message for each run of its text that shows something. A run
+ * that another block follows has ended, and can be copied while the rest streams. Runs that did
+ * not change keep their elements, and with them focus and selection.
  */
 export function renderPreview(container, preview) {
   const signature = JSON.stringify(preview);
@@ -593,16 +617,25 @@ export function renderPreview(container, preview) {
   container.dataset.after = preview?.input_cursor ?? '';
   const output =
     preview?.status === 'streaming' && [...preview.output].sort((a, b) => a.index - b.index);
-  const runs = output ? textRuns(output).filter(shows) : [];
-  const old = [...container.children];
+  const runs = output ? textRuns(output) : [];
+  const ended = output && output.at(-1)?.type !== 'text';
+  const old = new Map([...container.children].map((message) => [message.dataset.run, message]));
   arrange(
     container,
-    runs.map((run, index) => {
+    runs.flatMap((run, index) => {
+      if (!shows(run)) return [];
+      const done = index < runs.length - 1 || ended;
       const signature = JSON.stringify(run);
-      if (old[index]?.signature === signature) return old[index];
-      const element = assistantMessage(run, true);
-      element.signature = signature;
-      return element;
+      const message = old.get(String(index));
+      if (message?.signature === signature) {
+        if (done && !message.done) finish(message, run);
+        return [message];
+      }
+      const created = assistantMessage(run, !done);
+      created.signature = signature;
+      created.dataset.run = index;
+      created.done = done;
+      return [created];
     }),
   );
 }
