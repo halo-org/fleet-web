@@ -24,6 +24,9 @@ const kinds = {
   turn_end: ['Turn ended', 'check'],
   unknown: ['Event', 'code'],
 };
+// A message from a background task, which Fleet records as input from a tool call.
+const task = ['Message from a background task', 'dot'];
+const kindOf = (row) => (row.from ? task : kinds[row.kind]);
 const excerptLength = 12_000;
 
 function setText(element, text) {
@@ -46,6 +49,7 @@ function metadata(row) {
     if (row.call.is_async) parts.push('Async');
   }
   if (row.kind === 'provider_tool') parts.push(`Provider call ${row.block.call_id}`);
+  if (row.from) parts.push(`From call ${row.from.id}`);
   const model = row.event?.payload.provenance?.model_id;
   if (model) parts.push(model);
   const events = rawEvents(row);
@@ -139,7 +143,7 @@ function sections(row) {
     }
     return values;
   }
-  const label = kinds[row.kind][0];
+  const label = kindOf(row)[0];
   const content = row.kind === 'input' ? row.event.payload.content : [];
   const placeholder =
     row.kind === 'provider_tool'
@@ -249,6 +253,27 @@ function updateSubagents(element) {
   if (element.body.firstChild !== element.subagents) element.body.prepend(element.subagents);
 }
 
+/** The way from a message to the call in Trace that sent it, named as Trace names calls. */
+function updateOrigin(element) {
+  const { row } = element;
+  if (!row.from) {
+    element.origin?.remove();
+    return;
+  }
+  if (!element.origin) {
+    element.origin = node('a', 'text-button trace-origin');
+    element.origin.label = node('span');
+    element.origin.append(icon('code'), element.origin.label, icon('chevron'));
+  }
+  const { id, name, summary } = row.from;
+  setText(element.origin.label, [name || 'Show call', summary].filter(Boolean).join(' · '));
+  const href = `#agent/${element.agentId}?call=${encodeURIComponent(id)}`;
+  if (element.origin.getAttribute('href') !== href) element.origin.href = href;
+  element.origin.dataset.call = id;
+  element.origin.title = 'Show the call that sent this message';
+  if (element.body.firstChild !== element.origin) element.body.prepend(element.origin);
+}
+
 function updateDetails(element) {
   if (!element.open) return;
   if (!element.body) {
@@ -339,6 +364,7 @@ function updateDetails(element) {
     }
   }
   updateSubagents(element);
+  updateOrigin(element);
   setText(element.meta, metadata(element.row));
   element.raw.hidden = !rawEvents(element.row).length;
 }
@@ -376,11 +402,11 @@ function updateRow(element, row, agentId) {
   element.agentId = agentId;
   element.row = row;
   element.dataset.key = row.key;
-  element.dataset.kind = row.kind;
+  element.dataset.kind = row.from ? 'task' : row.kind;
   element.dataset.status = row.status || (row.streaming ? 'streaming' : '');
   element.dataset.reason = row.reason || '';
   element.dataset.cursor = row.event?.cursor || row.detach?.cursor || row.result?.cursor || '';
-  const [label, kindSymbol] = kinds[row.kind];
+  const [label, kindSymbol] = kindOf(row);
   const [status, statusSymbol] = statuses[element.dataset.status] || ['', kindSymbol];
   const symbol = row.reason === 'interrupted' ? 'stop' : statusSymbol || kindSymbol;
   if (element.symbol.dataset.icon !== symbol) {

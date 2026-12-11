@@ -575,3 +575,27 @@ test('opening an agent or Trace reads no subagents beyond one that offers their 
     '`/agents?parent=${parent}&stalled=true&limit=100${from}`',
   ]);
 });
+
+test('a message from a background task names the call that sent it', () => {
+  const input = (cursor, origin) =>
+    event(cursor, { type: 'input', message_id: cursor, origin, content: [text('Build failed')] });
+  const task = (call_id) => ({ type: 'tool_call', call_id });
+  const rows = traceRows(
+    [
+      response('1', [call('watch', { url: 'https://ci.example.com' }, true)]),
+      input('2', task('watch')),
+      input('3', task('older')),
+      input('4', task('gone')),
+      input('5', { type: 'client' }),
+      input('6'),
+    ],
+    [{ ...pending('older', true), tool: 'monitor' }],
+  );
+  const from = (cursor) => rows.find((row) => row.key === `event:${cursor}`).from;
+
+  assert.deepEqual(from('2'), { id: 'watch', name: 'read', summary: 'https://ci.example.com' });
+  assert.deepEqual(from('3'), { id: 'older', name: 'monitor', summary: '' });
+  assert.deepEqual(from('4'), { id: 'gone' });
+  assert.equal(from('5'), undefined);
+  assert.equal(from('6'), undefined);
+});

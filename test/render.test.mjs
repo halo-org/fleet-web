@@ -104,6 +104,16 @@ test('each run of text in a response is a message, and the last of a turn stays'
   assert.deepEqual(chatItems([input('1'), empty, turnEnd('3')]).at(-2), reply);
 });
 
+test('a message from a background task starts a turn and stays out of folds', () => {
+  const task = (cursor) => ({
+    cursor,
+    payload: { type: 'input', content: [], origin: { type: 'tool_call', call_id: 'a' } },
+  });
+  const events = [task('1'), reply('2', 'Looking.', true), result('3'), reply('4', 'Fixed.')];
+  const items = chatItems([...events, turnEnd('5'), task('6')]);
+  assert.deepEqual(cursors(items), ['1', ['2', '3'], '4', '5', '6']);
+});
+
 test('events before the loaded history belong to no turn', () => {
   const events = [reply('2', 'Earlier.'), reply('201', 'Reading.', true), reply('202', 'Done.')];
   const items = chatItems([...events, turnEnd('203')], '201');
