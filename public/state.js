@@ -108,6 +108,12 @@ export class AgentList {
     return id;
   }
 
+  /** The agent ID to focus after an inbox change, given the prior summary. Undefined for home. */
+  focusAfterInboxChange(summary, state) {
+    if (summary.inbox !== 'pending' || !['settled', 'snoozed'].includes(state)) return summary.id;
+    return this.section('pending').find((agent) => agent.id !== summary.id)?.id;
+  }
+
   pinned() {
     return this.agents
       .values()

@@ -55,6 +55,31 @@ test('pinned agents leave their section in pin order until snoozed', () => {
   assert.deepEqual(list.section('snoozed').map((agent) => agent.id), ['4']);
 });
 
+test('leaving Ready advances to an unpinned agent or home, even before the list catches up', () => {
+  const list = new AgentList();
+  const ready = summary('1');
+  const pin = { ...summary('2'), id: '8', pinned: 10 };
+  list.page({ agents: [ready, pin, { ...summary('3'), id: '6' }] });
+
+  assert.equal(list.focusAfterInboxChange(pin, 'snoozed'), '7');
+  assert.equal(list.focusAfterInboxChange(ready, 'settled'), '6');
+
+  list.update({ agents: [{ ...summary('4', 'settled'), id: '6' }] });
+  assert.equal(list.focusAfterInboxChange(ready, 'snoozed'), undefined);
+});
+
+test('changing a snoozed or settled agent keeps it open', () => {
+  const list = new AgentList();
+  const snoozed = summary('1', 'snoozed');
+  const settled = summary('2', 'settled');
+  list.page({ agents: [{ ...summary('3'), id: '8' }] });
+
+  assert.equal(list.focusAfterInboxChange(snoozed, 'snoozed'), '7');
+  assert.equal(list.focusAfterInboxChange(snoozed, 'settled'), '7');
+  assert.equal(list.focusAfterInboxChange(settled, 'snoozed'), '7');
+  assert.equal(list.focusAfterInboxChange(settled, 'pending'), '7');
+});
+
 test('stalled roots lead the chats from any section, and pins keep their place', () => {
   const list = new AgentList();
   const agent = (id, inbox, since, changes = {}) => ({

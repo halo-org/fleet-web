@@ -2298,11 +2298,9 @@ async function setInbox(state, until) {
   try {
     await write(operation);
     $('snooze-dialog').close();
-    if (['settled', 'snoozed'].includes(state) && focused?.id === summary.id) {
-      const next = [...list.section('pending'), ...list.pinned()].find(
-        (agent) => agent.inbox === 'pending' && agent.id !== summary.id,
-      );
-      location.hash = next ? `agent/${next.id}` : 'new';
+    if (focused?.id === summary.id) {
+      const next = list.focusAfterInboxChange(summary, state);
+      if (next !== summary.id) location.hash = next ? `agent/${next}` : 'new';
     }
   } catch (error) {
     const message =
