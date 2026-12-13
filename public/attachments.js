@@ -8,11 +8,12 @@ export class Attachments {
   active = 0;
   tiles = new WeakMap();
 
-  constructor(container, key, changed, notify) {
+  constructor(container, key, changed, notify, retained) {
     this.container = container;
     this.key = key;
     this.changed = changed;
     this.notify = notify;
+    this.retained = retained;
     try {
       for (const [key, images] of Object.entries(
         JSON.parse(localStorage.getItem('fleet.images')) || {},
@@ -145,11 +146,13 @@ export class Attachments {
   }
 
   release(key) {
-    for (const image of this.entries(key)) {
-      image.controller?.abort();
-      if (image.preview) URL.revokeObjectURL(image.preview);
-      if (image.upload) void image.upload.cancel().catch(() => {});
-    }
+    for (const image of this.entries(key)) this.discard(image);
+  }
+
+  discard(image) {
+    image.controller?.abort();
+    if (image.preview) URL.revokeObjectURL(image.preview);
+    if (image.upload && !this.retained(image.blob_id)) void image.upload.cancel().catch(() => {});
   }
 
   clear(key, content) {
@@ -162,13 +165,11 @@ export class Attachments {
   }
 
   remove(key, image) {
-    image.controller?.abort();
-    if (image.preview) URL.revokeObjectURL(image.preview);
+    this.discard(image);
     this.drafts.set(
       key,
       this.entries(key).filter((item) => item !== image),
     );
-    if (image.upload) void image.upload.cancel().catch(() => {});
     this.update();
   }
 
