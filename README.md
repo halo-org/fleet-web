@@ -225,7 +225,12 @@ Use the attachment button, paste an image, or drop images onto the composer. PNG
 and WebP are supported, up to 10 MiB each, 20 images, and 40 MiB total per message. Uploads
 run two at a time and resume from the server's accepted offset after interrupted requests.
 Failed uploads have Retry and Remove controls; sending waits until every attachment is ready.
-Image-only messages are supported.
+Image-only messages are supported. In replies, `![chart](fleet://blob/123)` shows the image
+and `[report](fleet://blob/123)` opens the blob through the signed-in session. Tap an image
+to enlarge it. Bare references stay text. Other Markdown images show only their alt text.
+Raw HTML cannot load images.
+Deleting the owning agent removes the image even from other conversations. Uploads not yet
+attached expire after 24 hours; reattach an expired draft image before sending.
 
 Completed attachment references are saved with their draft, including across reloads. Unfinished
 uploads retain their source file only while the page is open; after reloading, reattach the file.

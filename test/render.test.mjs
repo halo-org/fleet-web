@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 
-// The browser loads these from the server's vendor paths. These tests render no Markdown.
+// Test the Markdown renderer's output before the browser sanitizes it.
 const vendors = {
-  '/vendor/marked.js': 'export class Marked {}; export const marked = {};',
-  '/vendor/purify.js': 'export default {};',
+  '/vendor/marked.js': `export { Marked } from '${import.meta.resolve('marked')}';`,
+  '/vendor/purify.js': 'export default { sanitize: html => html };',
 };
 register(
   `data:text/javascript,${encodeURIComponent(`
@@ -17,7 +17,51 @@ register(
   `)}`,
 );
 globalThis.matchMedia = () => ({ matches: false });
-const { chatItems, renderEvents } = await import('../public/render.js');
+const { chatItems, contentImages, markdown, renderEvents } = await import('../public/render.js');
+
+function mockDocument(context) {
+  globalThis.document = { createElement: () => ({ querySelectorAll: () => [], append() {} }) };
+  context.after(() => delete globalThis.document);
+}
+
+test('blocked Markdown images keep only their escaped alt text', (context) => {
+  mockDocument(context);
+  for (const uri of [
+    'https://example.com/a',
+    'data:image/png;base64,AA',
+    'fleet://blob/12?x',
+    'fleet://blob/01',
+  ]) {
+    const { innerHTML } = markdown(`![<img src=x> & chart](${uri})`);
+    assert.equal(innerHTML.trim(), '<p>&lt;img src=x&gt; &amp; chart</p>');
+  }
+});
+
+test('only explicit Fleet Markdown produces image placeholders and blob links', (context) => {
+  mockDocument(context);
+  const { innerHTML } = markdown(
+    '![chart](fleet://blob/12) [report](fleet://blob/34) fleet://blob/56\n\n' +
+      'safe<br>formatting <span data-blob="99">fake</span>',
+  );
+  assert.match(innerHTML, /<span data-blob-[\d-]+="12">chart<\/span>/);
+  assert.match(innerHTML, /<a href="\/api\/blobs\/34">report<\/a> fleet:\/\/blob\/56/);
+  assert.match(innerHTML, /safe<br>formatting/);
+  assert.doesNotMatch(innerHTML, /<img|<span data-blob-[\d-]+="99"/);
+  const attachment = { type: 'image', blob_id: '12' };
+  assert.equal(contentImages([attachment, attachment]).length, 1);
+});
+
+test('removing a draft keeps the upload needed to retry an uncertain send', async () => {
+  const { Attachments } = await import('../public/attachments.js');
+  const images = new Attachments(null, null, null, null, (id) => id === '1');
+  const cancelled = [];
+  images.drafts.set('new', ['1', '2'].map((id) => ({
+    blob_id: id,
+    upload: { cancel: async () => cancelled.push(id) },
+  })));
+  images.release('new');
+  assert.deepEqual(cancelled, ['2']);
+});
 
 test('the conversation shows nothing for a detached tool call', () => {
   const added = [];

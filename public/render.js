@@ -2,8 +2,8 @@ import { enter, toggleOpen } from './motion.js';
 import { waitingStatus } from './stalled.js';
 import { messageCall } from './queue.js';
 import { compare } from './state.js';
-import { blobUrl } from './uploads.js';
-import { Marked, marked } from '/vendor/marked.js';
+import { blobReference, blobUrl } from './uploads.js';
+import { Marked } from '/vendor/marked.js';
 import DOMPurify from '/vendor/purify.js';
 
 const paths = {
@@ -133,17 +133,39 @@ const literalMarked = new Marked({
   },
 });
 
+// Distinguish Markdown images from raw HTML, even after sanitizing the two together.
+const imageAttribute = `data-blob-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`;
+const chatMarked = new Marked({
+  renderer: {
+    image({ href, text }) {
+      const id = blobReference(href);
+      const alt = escapeHtml(text);
+      return id ? `<span ${imageAttribute}="${id}">${alt}</span>` : alt;
+    },
+    link({ href, tokens, raw }) {
+      const id = blobReference(href);
+      if (!id) return false;
+      const label = this.parser.parseInline(tokens);
+      return raw.startsWith('[') ? `<a href="${blobUrl(id)}">${label}</a>` : label;
+    },
+  },
+});
+
 /** Text as sanitized Markdown. With `literal`, tags are shown as text, as in a prompt. */
 export function markdown(text, { literal = false } = {}) {
   const element = node('div', 'markdown');
   const html = literal
     ? literalMarked.parse(text, { breaks: false, async: false })
-    : marked.parse(text, { breaks: false, async: false });
+    : chatMarked.parse(text, { breaks: false, async: false });
   element.innerHTML = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: ['img', 'input', 'form', 'button', 'video', 'audio', 'style'],
-    FORBID_ATTR: ['style', 'id', 'name'],
+    FORBID_ATTR: ['style', 'id', 'name', 'src', 'srcset', 'poster', 'background'],
   });
+  for (const span of element.querySelectorAll(`span[${imageAttribute}]`)) {
+    if (span.closest('a')) continue;
+    span.replaceWith(messageImage(blobUrl(span.getAttribute(imageAttribute)), span.textContent));
+  }
   for (const link of element.querySelectorAll('a')) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
@@ -241,28 +263,46 @@ export function contentText(content = []) {
     .join('\n\n');
 }
 
+function messageImage(url, alt) {
+  const button = node('button', 'message-image');
+  button.type = 'button';
+  const image = node('img');
+  image.alt = alt.trim() || 'Attached image';
+  image.loading = 'lazy';
+  image.decoding = 'async';
+  image.onerror = () => {
+    const label = alt.trim() ? `${alt} (image unavailable)` : 'Image unavailable';
+    button.replaceWith(node('span', 'missing-image', label));
+  };
+  image.src = url;
+  button.append(image);
+  button.onclick = () => showImage(image);
+  return button;
+}
+
+function showImage(image) {
+  const dialog = node('dialog', 'image-viewer');
+  dialog.setAttribute('aria-label', image.alt);
+  const close = node('button', 'icon-button');
+  close.setAttribute('aria-label', 'Close image');
+  close.append(icon('close'));
+  close.onclick = () => dialog.close();
+  const viewport = node('div');
+  const zoom = node('button');
+  zoom.setAttribute('aria-label', 'Zoom image');
+  zoom.setAttribute('aria-pressed', 'false');
+  zoom.onclick = () => zoom.setAttribute('aria-pressed', String(zoom.classList.toggle('zoomed')));
+  zoom.append(image.cloneNode());
+  viewport.append(zoom);
+  dialog.append(close, viewport);
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 export function contentImages(content = []) {
-  return content
-    .filter((block) => block.type === 'image')
-    .flatMap((block) => {
-      let url;
-      try {
-        url = blobUrl(block.blob_id);
-      } catch {
-        return [];
-      }
-      const link = node('a', 'message-image');
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      const image = node('img');
-      image.src = url;
-      image.alt = 'Attached image';
-      image.loading = 'lazy';
-      image.onerror = () => link.replaceChildren(node('span', '', 'Image unavailable'));
-      link.append(image);
-      return [link];
-    });
+  const ids = new Set(content.filter(isImage).map((block) => block.blob_id));
+  return [...ids].map((id) => messageImage(blobUrl(id), 'Attached image'));
 }
 
 /**
@@ -492,7 +532,8 @@ function shows(run) {
   if (!/[!<]/.test(text)) return true;
   if (!showing.has(text)) {
     if (showing.size >= 500) showing.delete(showing.keys().next().value);
-    showing.set(text, !!markdown(text).textContent.trim());
+    const rendered = markdown(text);
+    showing.set(text, !!(rendered.textContent.trim() || rendered.querySelector('.message-image')));
   }
   return showing.get(text);
 }

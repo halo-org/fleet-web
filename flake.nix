@@ -74,9 +74,9 @@
       };
 
       npm =
-        name: script:
-        pkgs.runCommand "fleet-web-${name}" { nativeBuildInputs = [ nodejs ]; } ''
-          cd ${src}
+        script: setup:
+        pkgs.runCommand "fleet-web-${script}" { nativeBuildInputs = [ nodejs ]; } ''
+          ${setup}
           HOME=$TMPDIR npm run ${script}
           touch $out
         '';
@@ -97,9 +97,12 @@
       };
 
       checks.${system} = ci.lib.outputChecks self system // {
-        check = npm "check" "check";
+        check = npm "check" "cd ${src}";
 
-        test = npm "test" "test";
+        test = npm "test" ''
+          cp -r ${src}/. .
+          ln -s ${fleet-web}/lib/node_modules/fleet-web/node_modules node_modules
+        '';
 
         nix-fmt = pkgs.runCommand "fleet-web-nix-fmt" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
           nixfmt --check ${./flake.nix}

@@ -4,8 +4,22 @@ export const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 export const maxImageBytes = 10 * 1024 * 1024;
 const chunkBytes = 1024 * 1024;
 
+function isBlobId(id) {
+  return (
+    typeof id === 'string' &&
+    /^(?:0|[1-9]\d{0,38})$/.test(id) &&
+    BigInt(id) < 1n << 128n
+  );
+}
+
+export function blobReference(uri) {
+  const prefix = 'fleet://blob/';
+  const id = uri.startsWith(prefix) && uri.slice(prefix.length);
+  return isBlobId(id) ? id : null;
+}
+
 export function blobUrl(id) {
-  if (!/^\d{1,39}$/.test(id)) throw new Error('Invalid image reference.');
+  if (!isBlobId(id)) throw new Error('Invalid image reference.');
   return `/api/blobs/${id}`;
 }
 

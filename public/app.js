@@ -132,7 +132,9 @@ const inboxMenu = enableMenu({
   available: canOpenMenu,
 });
 const connectivity = new Connectivity(renderStatus);
-const attachments = new Attachments($('attachments'), draftKey, renderHeader, toast);
+const attachments = new Attachments($('attachments'), draftKey, renderHeader, toast, (id) =>
+  pendingWrite && JSON.parse(pendingWrite.fingerprint).images?.some((image) => image.blob_id === id),
+);
 const rolePicker = new RolePicker($('role-picker'), readLocal('role', ''), renderHeader);
 // Changes to queued messages by agent. They outlive a visit, so that they reach Fleet in order.
 const queues = new Map();
@@ -1794,6 +1796,7 @@ async function saveRole(event, view) {
 
 function route() {
   closeSidebar();
+  document.querySelector('body > dialog.image-viewer[open]')?.close();
   $('title-dialog').close();
   $('event-dialog').close();
   $('snooze-dialog').close();
@@ -2122,6 +2125,10 @@ async function sendMessage(event) {
     }
     // A deleted agent takes its draft with it.
     if (list.deleted.has(agentId)) return;
+    if (images.length && error.status === 404 && error.code === 'not_found') {
+      toast('An image expired or was deleted. Remove it and attach it again.', null, agentId);
+      return;
+    }
     toast(
       `${error.message} Your draft is kept.`,
       { label: 'Retry', run: () => $('composer-form').requestSubmit() },

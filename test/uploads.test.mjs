@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ImageUpload, blobUrl, maxImageBytes } from '../public/uploads.js';
+import { ImageUpload, blobReference, blobUrl, maxImageBytes } from '../public/uploads.js';
+
+test('Markdown accepts only canonical Fleet blob URIs', () => {
+  const max = (1n << 128n) - 1n;
+  for (const id of ['0', '123', String(max)]) assert.equal(blobReference(`fleet://blob/${id}`), id);
+  for (const uri of ['1', 'fleet-blob:1', 'FLEET://blob/1']) assert.equal(blobReference(uri), null);
+  for (const id of ['', '+1', '01', '1#x', '1?', '1/', String(max + 1n)])
+    assert.equal(blobReference(`fleet://blob/${id}`), null);
+});
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
