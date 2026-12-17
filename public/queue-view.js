@@ -1,3 +1,4 @@
+import { attachmentKind } from './uploads.js';
 import { editedContent, messageCall, messageText, moveBefore } from './queue.js';
 import { focusQuietly, icon, node } from './render.js';
 
@@ -10,8 +11,8 @@ function summary(content) {
     .join(' ')
     .replaceAll(/\s+/g, ' ')
     .trim();
-  const images = content.filter((block) => block.type === 'image').length;
-  const other = content.filter((block) => !['text', 'image'].includes(block.type)).length;
+  const images = content.filter((block) => attachmentKind(block) === 'image').length;
+  const other = content.filter((block) => block.type !== 'text' && attachmentKind(block) !== 'image').length;
   const extras = [
     images && (images === 1 ? '1 image' : `${images} images`),
     other && (other === 1 ? '1 attachment' : `${other} attachments`),

@@ -1,7 +1,7 @@
-import { ImageUpload, blobUrl } from './uploads.js';
-import { node, icon } from './render.js';
+import { AttachmentUpload, attachmentBlock, attachmentKind, blobUrl, isBlobId, maxTotalBytes } from './uploads.js';
+import { node, icon, mediaPlayer, showImage } from './render.js';
 
-/** Draft-local images. Only durable references are persisted; never binary payloads. */
+/** Draft-local attachments. Only durable references are persisted; never binary payloads. */
 export class Attachments {
   drafts = new Map();
   queue = [];
@@ -15,21 +15,15 @@ export class Attachments {
     this.notify = notify;
     this.retained = retained;
     try {
-      for (const [key, images] of Object.entries(
+      for (const [key, files] of Object.entries(
         JSON.parse(localStorage.getItem('fleet.images')) || {},
       )) {
-        if (!Array.isArray(images)) continue;
+        if (!Array.isArray(files)) continue;
         this.drafts.set(
           key,
-          images
-            .filter((image) => {
-              try {
-                return image.type === 'image' && !!blobUrl(image.blob_id);
-              } catch {
-                return false;
-              }
-            })
-            .map((image) => ({ ...image, status: 'ready' })),
+          files
+            .filter((file) => file && attachmentKind(file) && isBlobId(file.blob_id))
+            .map((item) => ({ ...item, status: 'ready' })),
         );
       }
     } catch {
@@ -42,73 +36,73 @@ export class Attachments {
   }
   content(key = this.key()) {
     return this.entries(key)
-      .filter((image) => image.status === 'ready')
-      .map(({ blob_id }) => ({ type: 'image', blob_id }));
+      .filter((item) => item.status === 'ready')
+      .map(attachmentBlock);
   }
   pending() {
-    return this.entries().some((image) => image.status !== 'ready');
+    return this.entries().some((item) => item.status !== 'ready');
   }
 
-  add(files) {
+  add(picked) {
     const key = this.key();
-    const images = this.entries(key);
-    for (const file of files) {
-      if (images.length >= 20) {
-        this.notify('You can attach up to 20 images.');
+    const files = this.entries(key);
+    for (const file of picked) {
+      if (files.length >= 20) {
+        this.notify('You can attach up to 20 files.');
         break;
       }
       try {
         if (
-          images.reduce((total, image) => total + (image.size || 0), file.size) >
-          40 * 1024 * 1024
+          files.reduce((total, item) => total + (item.size || 0), file.size) >
+          maxTotalBytes
         )
-          throw new Error('Images can total up to 40 MiB per message.');
-        const upload = new ImageUpload(file);
-        const image = {
-          name: file.name,
+          throw new Error('Attachments can total up to 40 MiB per message.');
+        const upload = new AttachmentUpload(file);
+        const item = {
+          type: 'attachment',
+          media_type: upload.mediaType,
+          name: upload.name,
           size: file.size,
           upload,
           preview: URL.createObjectURL(file),
           status: 'queued',
           progress: 0,
         };
-        images.push(image);
-        this.queue.push({ key, image });
+        files.push(item);
+        this.queue.push({ key, item });
       } catch (error) {
         this.notify(error.message);
       }
     }
-    this.drafts.set(key, images);
+    this.drafts.set(key, files);
     this.update();
     this.pump();
   }
 
   pump() {
     while (this.active < 2 && this.queue.length) {
-      const { key, image } = this.queue.shift();
-      if (!this.entries(key).includes(image) || image.status !== 'queued') continue;
+      const { key, item } = this.queue.shift();
+      if (!this.entries(key).includes(item) || item.status !== 'queued') continue;
       this.active++;
-      image.status = 'uploading';
-      image.controller = new AbortController();
+      item.status = 'uploading';
+      item.controller = new AbortController();
       this.update();
-      void image.upload
+      void item.upload
         .run({
-          signal: image.controller.signal,
+          signal: item.controller.signal,
           onProgress: (progress) => {
-            image.progress = progress;
+            item.progress = progress;
             this.update();
           },
         })
         .then((content) => {
-          if (!this.entries(key).includes(image)) return;
-          Object.assign(image, content, { status: 'ready' });
-          if (image.preview) URL.revokeObjectURL(image.preview);
-          delete image.preview;
+          if (!this.entries(key).includes(item)) return;
+          Object.assign(item, content, { status: 'ready' });
         })
         .catch((error) => {
-          if (!this.entries(key).includes(image)) return;
-          image.status = 'failed';
-          image.error = error.message;
+          if (!this.entries(key).includes(item)) return;
+          item.status = 'failed';
+          item.error = error.message;
         })
         .finally(() => {
           this.active--;
@@ -122,12 +116,12 @@ export class Attachments {
     this.release(key);
     this.drafts.set(
       key,
-      content.map((image) => ({ ...image, name: 'Attached image', status: 'ready' })),
+      content.map((item) => ({ ...item, status: 'ready' })),
     );
     this.update();
   }
 
-  /** Drops a draft's images, for an agent that no longer exists. Other drafts stay as stored. */
+  /** Drops a draft's files, for an agent that no longer exists. Other drafts stay as stored. */
   forget(key) {
     try {
       const saved = JSON.parse(localStorage.getItem('fleet.images')) || {};
@@ -146,29 +140,32 @@ export class Attachments {
   }
 
   release(key) {
-    for (const image of this.entries(key)) this.discard(image);
+    for (const item of this.entries(key)) this.discard(item);
   }
 
-  discard(image) {
-    image.controller?.abort();
-    if (image.preview) URL.revokeObjectURL(image.preview);
-    if (image.upload && !this.retained(image.blob_id)) void image.upload.cancel().catch(() => {});
+  discard(item) {
+    item.controller?.abort();
+    if (item.preview) URL.revokeObjectURL(item.preview);
+    if (item.upload && !this.retained(item.blob_id)) void item.upload.cancel().catch(() => {});
   }
 
   clear(key, content) {
-    const ids = new Set(content.map((image) => image.blob_id));
+    const ids = new Set(content.map((item) => item.blob_id));
+    for (const file of this.entries(key)) {
+      if (ids.has(file.blob_id) && file.preview) URL.revokeObjectURL(file.preview);
+    }
     this.drafts.set(
       key,
-      this.entries(key).filter((image) => !ids.has(image.blob_id)),
+      this.entries(key).filter((item) => !ids.has(item.blob_id)),
     );
     this.update();
   }
 
-  remove(key, image) {
-    this.discard(image);
+  remove(key, item) {
+    this.discard(item);
     this.drafts.set(
       key,
-      this.entries(key).filter((item) => item !== image),
+      this.entries(key).filter((other) => other !== item),
     );
     this.update();
   }
@@ -177,13 +174,13 @@ export class Attachments {
     try {
       const saved = Object.fromEntries(
         [...this.drafts]
-          .map(([key, images]) => [
+          .map(([key, files]) => [
             key,
-            images
-              .filter((image) => image.status === 'ready')
-              .map(({ type, blob_id, name, size }) => ({ type, blob_id, name, size })),
+            files
+              .filter((item) => item.status === 'ready')
+              .map((file) => ({ ...attachmentBlock(file), name: file.name, size: file.size })),
           ])
-          .filter(([, images]) => images.length),
+          .filter(([, files]) => files.length),
       );
       localStorage.setItem('fleet.images', JSON.stringify(saved));
     } catch {
@@ -195,41 +192,56 @@ export class Attachments {
 
   render() {
     const key = this.key();
-    const images = this.entries(key);
+    const files = this.entries(key);
     let position = this.container.firstElementChild;
-    for (const image of images) {
-      let tile = this.tiles.get(image);
+    for (const item of files) {
+      let tile = this.tiles.get(item);
       if (!tile) {
         tile = node('div', 'attachment-tile');
-        tile.preview = node('img');
-        tile.preview.alt = image.name || 'Attached image';
+        const kind = attachmentKind(item);
+        const source = item.preview || blobUrl(item.blob_id);
+        const label = item.name || `Attached ${kind}`;
+        if (kind === 'image') {
+          tile.preview = node('button', 'attachment-image');
+          tile.preview.type = 'button';
+          const thumbnail = node('img');
+          thumbnail.alt = label;
+          thumbnail.src = source;
+          tile.preview.append(thumbnail);
+          tile.preview.onclick = () => showImage(thumbnail);
+        } else {
+          tile.classList.add('playable');
+          tile.preview = mediaPlayer(kind, source, label);
+        }
         tile.status = node('span', 'attachment-status');
-        tile.retry = node('button', '', 'Retry');
+        tile.retry = node('button', 'attachment-retry', 'Retry');
         tile.retry.type = 'button';
         tile.retry.onclick = () => {
-          image.status = 'queued';
-          this.queue.push({ key, image });
+          item.status = 'queued';
+          this.queue.push({ key, item });
           this.update();
           this.pump();
         };
         const remove = node('button', 'icon-button');
         remove.type = 'button';
-        remove.setAttribute('aria-label', `Remove ${image.name || 'image'}`);
+        remove.setAttribute('aria-label', `Remove ${label}`);
         remove.append(icon('close'));
-        remove.onclick = () => this.remove(key, image);
+        remove.onclick = () => this.remove(key, item);
         tile.append(tile.preview, tile.status, tile.retry, remove);
-        this.tiles.set(image, tile);
+        this.tiles.set(item, tile);
       }
-      const source = image.blob_id ? blobUrl(image.blob_id) : image.preview;
-      if (tile.preview.getAttribute('src') !== source) tile.preview.src = source;
       const status =
-        image.status === 'ready'
-          ? image.name || 'Attached image'
-          : image.status === 'failed'
-            ? image.error
-            : `Uploading ${Math.round(image.progress * 100)}%`;
-      if (tile.status.textContent !== status) tile.status.textContent = status;
-      tile.retry.hidden = image.status !== 'failed';
+        item.status === 'ready'
+          ? item.name || `Attached ${attachmentKind(item)}`
+          : item.status === 'failed'
+            ? item.error
+            : `Uploading ${Math.round(item.progress * 100)}%`;
+      if (tile.status.textContent !== status) {
+        tile.status.textContent = status;
+        if (item.status === 'ready') tile.status.title = status;
+        else tile.status.removeAttribute('title');
+      }
+      tile.retry.hidden = item.status !== 'failed';
       if (tile !== position) this.container.insertBefore(tile, position);
       position = tile.nextElementSibling;
     }
@@ -238,6 +250,6 @@ export class Attachments {
       position.remove();
       position = next;
     }
-    this.container.hidden = images.length === 0;
+    this.container.hidden = files.length === 0;
   }
 }

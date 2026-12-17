@@ -1,3 +1,4 @@
+import { attachmentTitle } from './uploads.js';
 import { Attachments } from './attachments.js';
 import {
   Resume,
@@ -65,6 +66,7 @@ import {
   renderPending,
   renderAgentList,
   renderConfirmation,
+  pauseMedia,
   isOpen,
 } from './render.js';
 
@@ -644,7 +646,7 @@ function renderHeader() {
   $('role-picker').inert = sending;
   $('conversation').classList.toggle('trace-view', trace);
   attachments.render();
-  $('attach-image').disabled = sending;
+  $('attach-media').disabled = sending;
   $('attachments').inert = sending;
   const action = composerAction({
     text: $('composer').value,
@@ -765,6 +767,7 @@ function placed() {
  * scrolling returns to exactly where that view was.
  */
 function toggleTrace() {
+  pauseMedia($('conversation'));
   const view = focused;
   if (view?.positioned) {
     const here = readingPosition();
@@ -1795,6 +1798,7 @@ async function saveRole(event, view) {
 }
 
 function route() {
+  pauseMedia(document);
   closeSidebar();
   document.querySelector('body > dialog.image-viewer[open]')?.close();
   $('title-dialog').close();
@@ -2093,7 +2097,7 @@ async function sendMessage(event) {
           id: agentId,
           role,
           parameters,
-          title: initialTitle(text, images.length ? 'Image' : 'Message'),
+          title: initialTitle(text, attachmentTitle(images)),
           message,
         });
     pendingWrite = { fingerprint, agentId, operation };
@@ -2126,7 +2130,7 @@ async function sendMessage(event) {
     // A deleted agent takes its draft with it.
     if (list.deleted.has(agentId)) return;
     if (images.length && error.status === 404 && error.code === 'not_found') {
-      toast('An image expired or was deleted. Remove it and attach it again.', null, agentId);
+      toast('An attachment expired or was deleted. Remove it and attach it again.', null, agentId);
       return;
     }
     toast(
@@ -2500,14 +2504,14 @@ function dockSidebar(shown) {
 populateIcons();
 void rolePicker.load().then(showRoleTitles);
 $('composer').value = drafts.new || '';
-$('attach-image').onclick = () => $('image-files').click();
-$('image-files').onchange = () => {
-  attachments.add([...$('image-files').files]);
-  $('image-files').value = '';
+$('attach-media').onclick = () => $('media-files').click();
+$('media-files').onchange = () => {
+  attachments.add([...$('media-files').files]);
+  $('media-files').value = '';
 };
 $('composer').addEventListener('paste', (event) => {
   const files = [...(event.clipboardData?.files || [])].filter((file) =>
-    file.type.startsWith('image/'),
+    /^(image|audio|video)\//.test(file.type) || /\.(mp3|m4a|mp4|wav)$/i.test(file.name),
   );
   if (sending || !files.length) return;
   event.preventDefault();

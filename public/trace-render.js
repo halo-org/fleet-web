@@ -1,4 +1,4 @@
-import { node, icon, copyButton, contentText, contentImages, relativeTime } from './render.js';
+import { node, icon, copyButton, contentText, contentAttachments, isAttachment, pauseMedia, relativeTime } from './render.js';
 import { childStatus, subagentsPath } from './subagents.js';
 import { outputSummary } from './trace.js';
 import { renderValue } from './value-view.js';
@@ -57,11 +57,11 @@ function metadata(row) {
   return parts.join(' · ');
 }
 
-/** A tool's output as text and images, then any structured output. */
+/** A tool's output as text and attachments, then any structured output. */
 function outputSections(output, { key, label, name, structuredLabel, structuredName }) {
   const values = [];
-  const images = output.content.filter((block) => block.type === 'image');
-  const content = contentText(output.content.filter((block) => block.type !== 'image'));
+  const images = output.content.filter(isAttachment);
+  const content = contentText(output.content.filter((block) => !isAttachment(block)));
   if (content || images.length || output.structured_content == null)
     values.push({
       key,
@@ -153,7 +153,7 @@ function sections(row) {
       : row.summary;
   const text =
     row.kind === 'input'
-      ? contentText(content.filter((block) => block.type !== 'image'))
+      ? contentText(content.filter((block) => !isAttachment(block)))
       : row.text || placeholder;
   return [
     {
@@ -163,7 +163,7 @@ function sections(row) {
       copy: row.kind === 'input' ? !!text : !!row.text,
       note: row.kind !== 'input' && !row.text,
       prose: ['input', 'text', 'reasoning'].includes(row.kind),
-      images: content.filter((block) => block.type === 'image'),
+      images: content.filter(isAttachment),
     },
   ];
 }
@@ -351,7 +351,7 @@ function updateDetails(element) {
     const images = value.images || [];
     const signature = JSON.stringify(images);
     if (section.images.signature !== signature) {
-      section.images.replaceChildren(...contentImages(images));
+      section.images.replaceChildren(...contentAttachments(images));
       section.images.signature = signature;
     }
     if (structured) section.more.hidden = true;
@@ -391,6 +391,7 @@ function createRow(expanded) {
   element.append(summary);
   element.addEventListener('toggle', () => {
     if (!element.isConnected) return;
+    if (!element.open) pauseMedia(element);
     if (element.open) expanded.add(element.dataset.key);
     else expanded.delete(element.dataset.key);
     updateDetails(element);

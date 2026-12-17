@@ -17,7 +17,7 @@ register(
   `)}`,
 );
 globalThis.matchMedia = () => ({ matches: false });
-const { chatItems, contentImages, markdown, renderEvents } = await import('../public/render.js');
+const { chatItems, contentAttachments, markdown, renderEvents } = await import('../public/render.js');
 
 function mockDocument(context) {
   globalThis.document = { createElement: () => ({ querySelectorAll: () => [], append() {} }) };
@@ -48,7 +48,33 @@ test('only explicit Fleet Markdown produces image placeholders and blob links', 
   assert.match(innerHTML, /safe<br>formatting/);
   assert.doesNotMatch(innerHTML, /<img|<span data-blob-[\d-]+="99"/);
   const attachment = { type: 'image', blob_id: '12' };
-  assert.equal(contentImages([attachment, attachment]).length, 1);
+  assert.equal(contentAttachments([attachment, attachment]).length, 1);
+});
+
+test('mixed drafts survive reload and removing one file keeps the others', async (context) => {
+  const { Attachments } = await import('../public/attachments.js');
+  const image = { type: 'image', blob_id: '12' };
+  const clip = { type: 'attachment', blob_id: '13', media_type: 'video/mp4', name: 'clip.mp4' };
+  const saved = new Map();
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) },
+    configurable: true,
+  });
+  context.after(() => {
+    if (before) Object.defineProperty(globalThis, 'localStorage', before);
+    else delete globalThis.localStorage;
+  });
+  const drafts = () => {
+    const items = new Attachments(null, () => 'new', () => {});
+    items.render = () => {};
+    return items;
+  };
+  drafts().restore('new', [image, clip]);
+  const restored = drafts();
+  assert.deepEqual(restored.content(), [image, clip]);
+  restored.remove('new', restored.entries()[0]);
+  assert.deepEqual(drafts().content(), [clip]);
 });
 
 test('removing a draft keeps the upload needed to retry an uncertain send', async () => {

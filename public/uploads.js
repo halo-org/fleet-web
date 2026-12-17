@@ -1,10 +1,57 @@
 import { ApiError, newId, request, requireSignIn } from './api.js';
 
-export const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const maxImageBytes = 10 * 1024 * 1024;
+const mediaTypes = ['audio/wav', 'audio/mpeg', 'audio/mp4', 'video/mp4'];
+export const maxTotalBytes = 40 * 1024 * 1024;
 const chunkBytes = 1024 * 1024;
 
-function isBlobId(id) {
+// Browsers and file managers don't always agree on audio MIME types.
+function fileType(file) {
+  switch (file.type) {
+    case 'audio/vnd.wave':
+    case 'audio/wave':
+    case 'audio/x-wav':
+      return 'audio/wav';
+    case 'audio/mpeg':
+    case 'video/mp4':
+      return /\.m4a$/i.test(file.name) ? 'audio/mp4' : file.type;
+    case 'audio/mp3':
+      return 'audio/mpeg';
+    case 'audio/m4a':
+    case 'audio/x-m4a':
+      return 'audio/mp4';
+    case '':
+    case 'application/octet-stream': {
+      const ext = file.name?.split('.').pop().toLowerCase();
+      return { wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4' }[ext];
+    }
+    default:
+      return file.type;
+  }
+}
+
+export function attachmentKind(block) {
+  if (block.type === 'image') return 'image';
+  if (block.type !== 'attachment') return null;
+  if (imageTypes.includes(block.media_type)) return 'image';
+  return mediaTypes.includes(block.media_type) ? block.media_type.split('/')[0] : null;
+}
+
+export function attachmentTitle(files) {
+  if (!files.length) return 'Message';
+  const kind = attachmentKind(files[0]);
+  return kind && files.every((file) => attachmentKind(file) === kind)
+    ? kind[0].toUpperCase() + kind.slice(1)
+    : 'Attachments';
+}
+
+export function attachmentBlock({ blob_id, media_type, name }) {
+  if (!media_type || imageTypes.includes(media_type)) return { type: 'image', blob_id };
+  return { type: 'attachment', blob_id, media_type, ...(name && { name }) };
+}
+
+export function isBlobId(id) {
   return (
     typeof id === 'string' &&
     /^(?:0|[1-9]\d{0,38})$/.test(id) &&
@@ -19,7 +66,7 @@ export function blobReference(uri) {
 }
 
 export function blobUrl(id) {
-  if (!isBlobId(id)) throw new Error('Invalid image reference.');
+  if (!isBlobId(id)) throw new Error('Invalid attachment reference.');
   return `/api/blobs/${id}`;
 }
 
@@ -45,11 +92,20 @@ function offset(response, size) {
 }
 
 /** Retain the instance when retrying: its ID identifies the same resumable upload. */
-export class ImageUpload {
+export class AttachmentUpload {
   constructor(file, id = newId()) {
-    if (!imageTypes.includes(file.type)) throw new Error('Attach a PNG, JPEG, GIF, or WebP image.');
-    if (!file.size || file.size > maxImageBytes)
-      throw new Error('Images must be between 1 byte and 10 MiB.');
+    this.mediaType = fileType(file);
+    if (imageTypes.includes(this.mediaType)) {
+      if (!file.size || file.size > maxImageBytes)
+        throw new Error('Images must be between 1 byte and 10 MiB.');
+    } else if (mediaTypes.includes(this.mediaType)) {
+      if (!file.size || file.size > maxTotalBytes)
+        throw new Error('Audio and video must be between 1 byte and 40 MiB.');
+    } else throw new Error('Attach a PNG, JPEG, GIF, WebP, WAV, MP3, M4A or MP4 file.');
+    const name = file.name?.split(/[\\/]/).pop();
+    this.name = name && !/\p{Cc}/u.test(name) && new TextEncoder().encode(name).length <= 1024
+      ? name
+      : undefined;
     this.file = file;
     this.id = id;
   }
@@ -65,7 +121,7 @@ export class ImageUpload {
         await request('/uploads', {
           method: 'POST',
           signal: transferSignal(),
-          body: { id: this.id, media_type: this.file.type, size: this.file.size },
+          body: { id: this.id, media_type: this.mediaType, size: this.file.size },
         });
         let accepted = offset(
           await checkedFetch(path, { method: 'HEAD', signal: transferSignal() }),
@@ -94,7 +150,7 @@ export class ImageUpload {
           signal: transferSignal(),
         });
         blobUrl(data.blob_id);
-        return { type: 'image', blob_id: data.blob_id };
+        return attachmentBlock({ blob_id: data.blob_id, media_type: this.mediaType, name: this.name });
       } catch (error) {
         if (
           signal?.aborted ||

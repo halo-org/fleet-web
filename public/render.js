@@ -2,7 +2,7 @@ import { enter, toggleOpen } from './motion.js';
 import { waitingStatus } from './stalled.js';
 import { messageCall } from './queue.js';
 import { compare } from './state.js';
-import { blobReference, blobUrl } from './uploads.js';
+import { attachmentKind, blobReference, blobUrl, isBlobId } from './uploads.js';
 import { Marked } from '/vendor/marked.js';
 import DOMPurify from '/vendor/purify.js';
 
@@ -280,7 +280,7 @@ function messageImage(url, alt) {
   return button;
 }
 
-function showImage(image) {
+export function showImage(image) {
   const dialog = node('dialog', 'image-viewer');
   dialog.setAttribute('aria-label', image.alt);
   const close = node('button', 'icon-button');
@@ -300,9 +300,60 @@ function showImage(image) {
   dialog.showModal();
 }
 
-export function contentImages(content = []) {
-  const ids = new Set(content.filter(isImage).map((block) => block.blob_id));
-  return [...ids].map((id) => messageImage(blobUrl(id), 'Attached image'));
+export function pauseMedia(container, except) {
+  for (const player of container.querySelectorAll('audio, video')) {
+    if (player !== except && !player.paused) player.pause();
+  }
+}
+
+/** A local selection may supply a first frame. Server media only loads on play. */
+export function mediaPlayer(kind, url, label) {
+  const player = node(kind, 'media-player');
+  player.controls = true;
+  player.playsInline = true;
+  player.preload = url.startsWith('blob:') ? 'metadata' : 'none';
+  player.setAttribute('aria-label', label);
+  player.onplay = () => pauseMedia(document, player);
+  player.onerror = () => {
+    const retry = node('button', 'media-retry', 'Playback unavailable · Retry');
+    retry.type = 'button';
+    retry.onclick = () => {
+      retry.replaceWith(player);
+      player.load();
+      void player.play().catch(() => {});
+    };
+    player.replaceWith(retry);
+  };
+  player.src = url;
+  return player;
+}
+
+export function isAttachment(block) {
+  return !!attachmentKind(block) && isBlobId(block.blob_id);
+}
+
+export function contentAttachments(content = []) {
+  const files = new Map();
+  for (const block of content) {
+    if (!isAttachment(block) || files.has(block.blob_id)) continue;
+    const kind = attachmentKind(block);
+    const url = blobUrl(block.blob_id);
+    const name = typeof block.name === 'string' ? block.name.trim() : '';
+    if (kind === 'image') {
+      files.set(block.blob_id, messageImage(url, name || 'Attached image'));
+      continue;
+    }
+    const label = name || (kind === 'audio' ? 'Audio' : 'Video');
+    const figure = node('figure', 'message-media');
+    const link = node('a', 'media-download', label);
+    link.href = url;
+    link.download = name;
+    link.setAttribute('aria-label', `Download ${label}`);
+    link.append(icon('arrow-down'));
+    figure.append(mediaPlayer(kind, url, label), link);
+    files.set(block.blob_id, figure);
+  }
+  return [...files.values()];
 }
 
 /**
@@ -310,7 +361,7 @@ export function contentImages(content = []) {
  * as a quiet note rather than as something they wrote.
  */
 function inputMessage(content = [], origin) {
-  const text = contentText(content.filter((block) => block.type !== 'image'));
+  const text = contentText(content.filter((block) => !isAttachment(block)));
   const task = messageCall(origin) !== null;
   const element = node('article', `message ${task ? 'task' : 'user'}`);
   element.setAttribute('aria-label', task ? 'Message from a background task' : 'Your message');
@@ -320,7 +371,8 @@ function inputMessage(content = [], origin) {
     label.append(icon('dot'), 'Background task');
     element.append(label);
   }
-  element.append(node('div', 'message-body', text), ...contentImages(content));
+  if (text) element.append(node('div', 'message-body', text));
+  element.append(...contentAttachments(content));
   return element;
 }
 
@@ -353,19 +405,11 @@ function assistantMessage(output, streaming = false) {
 
 const hasText = (output) => output.some((block) => block.type === 'text' && block.text?.trim());
 
-function isImage(block) {
-  try {
-    return block.type === 'image' && !!blobUrl(block.blob_id);
-  } catch {
-    return false;
-  }
-}
-
 /** Whether chat shows `event` as an agent message, which a turn may fold. */
 function isUpdate(event) {
   const payload = event.payload;
   if (payload.type === 'model_response') return hasText(payload.output);
-  return payload.type === 'tool_result' && payload.output.content.some(isImage);
+  return payload.type === 'tool_result' && payload.output.content.some(isAttachment);
 }
 
 /** The runs of text in `output`: text blocks that follow one another, apart from other blocks. */
@@ -464,10 +508,12 @@ function renderEvent(event) {
     case 'model_response':
       return assistantMessage(payload.output);
     case 'tool_result': {
-      const images = contentImages(payload.output.content);
+      const images = contentAttachments(payload.output.content);
       if (!images.length) return null;
       const element = node('article', 'message assistant');
-      element.append(node('div', 'message-label', 'Tool images'), ...images);
+      const label = payload.output.content.some((block) => block.type === 'attachment')
+        ? 'Tool attachments' : 'Tool images';
+      element.append(node('div', 'message-label', label), ...images);
       return element;
     }
     case 'tool_call_detached':
@@ -496,6 +542,7 @@ function createFold(expanded) {
   element.append(summary, element.body);
   element.addEventListener('toggle', () => {
     if (!element.isConnected || element.classList.contains('collapsing')) return;
+    if (!element.open) pauseMedia(element);
     if (element.open) expanded.add(element.dataset.fold);
     else expanded.delete(element.dataset.fold);
   });

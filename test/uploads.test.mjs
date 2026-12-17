@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ImageUpload, blobReference, blobUrl, maxImageBytes } from '../public/uploads.js';
+import { AttachmentUpload, attachmentTitle, maxTotalBytes, blobReference, blobUrl, maxImageBytes } from '../public/uploads.js';
 
 test('Markdown accepts only canonical Fleet blob URIs', () => {
   const max = (1n << 128n) - 1n;
@@ -53,7 +53,7 @@ test('resumes from the committed offset after a lost chunk acknowledgement', asy
     return json({ blob_id: '456' });
   });
 
-  const image = await new ImageUpload(source, '123').run();
+  const image = await new AttachmentUpload(source, '123').run();
 
   assert.deepEqual(image, { type: 'image', blob_id: '456' });
   assert.deepEqual(chunks, [1024 * 1024, 7]);
@@ -78,9 +78,40 @@ test('retries ambiguous completion without uploading the bytes again', async (co
     return json({ blob_id: '1' });
   });
 
-  assert.deepEqual(await new ImageUpload(file(), '1').run(), { type: 'image', blob_id: '1' });
+  assert.deepEqual(await new AttachmentUpload(file(), '1').run(), { type: 'image', blob_id: '1' });
   assert.equal(chunks, 1);
   assert.equal(completions, 2);
+});
+
+test('audio and video keep their names and normalized types', async (context) => {
+  let type;
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/api/uploads') {
+      type = JSON.parse(options.body).media_type;
+      return json({});
+    }
+    if (options.method === 'HEAD') return accepted(1, 200);
+    return json({ blob_id: '17' });
+  });
+  const files = [];
+  for (const [name, mime, expected] of [
+    ['speech.wav', 'audio/x-wav', 'audio/wav'],
+    ['speech.wav', 'audio/vnd.wave', 'audio/wav'],
+    ['song.m4a', 'audio/mpeg', 'audio/mp4'],
+    ['song.mp3', 'audio/mpeg', 'audio/mpeg'],
+    ['song.m4a', 'audio/x-m4a', 'audio/mp4'],
+    ['clip.MP4', '', 'video/mp4'],
+  ]) {
+    const file = new File(['x'], name, { type: mime });
+    const block = await new AttachmentUpload(file).run();
+    assert.equal(type, expected);
+    assert.deepEqual(block, { type: 'attachment', blob_id: '17', media_type: expected, name });
+    files.push(block);
+  }
+  assert.equal(attachmentTitle(files), 'Attachments');
+  assert.equal(attachmentTitle(files.slice(0, 3)), 'Audio');
+  assert.equal(attachmentTitle(files.slice(-1)), 'Video');
+  assert.throws(() => new AttachmentUpload({ type: 'video/mp4', size: maxTotalBytes + 1 }), /40 MiB/);
 });
 
 test('permanent validation failures are not automatically retried', async (context) => {
@@ -90,7 +121,7 @@ test('permanent validation failures are not automatically retried', async (conte
     return json({ error: { message: 'Invalid image' } }, 422);
   });
 
-  await assert.rejects(new ImageUpload(file(), '1').run(), /Invalid image/);
+  await assert.rejects(new AttachmentUpload(file(), '1').run(), /Invalid image/);
   assert.equal(attempts, 1);
 });
 
@@ -103,7 +134,7 @@ test('cancellation stops retries and can discard the pending upload', async (con
     controller.abort();
     throw new DOMException('Aborted', 'AbortError');
   });
-  const upload = new ImageUpload(file(), '1');
+  const upload = new AttachmentUpload(file(), '1');
 
   await assert.rejects(upload.run({ signal: controller.signal }), /Aborted/);
   await upload.cancel();
@@ -111,9 +142,9 @@ test('cancellation stops retries and can discard the pending upload', async (con
 });
 
 test('invalid sizes, image types, and external references are rejected', () => {
-  assert.throws(() => new ImageUpload(file(0)), /between/);
-  assert.throws(() => new ImageUpload({ size: maxImageBytes + 1, type: 'image/png' }), /between/);
-  assert.throws(() => new ImageUpload({ size: 7, type: 'image/svg+xml' }), /PNG/);
+  assert.throws(() => new AttachmentUpload(file(0)), /between/);
+  assert.throws(() => new AttachmentUpload({ size: maxImageBytes + 1, type: 'image/png' }), /between/);
+  assert.throws(() => new AttachmentUpload({ size: 7, type: 'image/svg+xml' }), /PNG/);
   assert.throws(() => blobUrl('https://example.com/image.png'), /Invalid/);
   assert.equal(blobUrl('123'), '/api/blobs/123');
 });
