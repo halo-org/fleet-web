@@ -6,6 +6,7 @@ import {
   applyChoices,
   bindings,
   changesGrant,
+  compactGrant,
   configBody,
   grant,
   installPlugin,
@@ -19,6 +20,7 @@ import {
   saveProvider,
   upgradePlugin,
   validName,
+  workspaceChoice,
 } from './providers.js';
 
 let forms = 0;
@@ -168,7 +170,7 @@ export function renderProviderForm(container, options) {
     update();
   };
   const onEdit = (event) => {
-    if (event.target !== name) invalidate();
+    if (event.target !== name || reviewed?.own) invalidate();
   };
   fields.addEventListener('input', onEdit);
   fields.addEventListener('change', onEdit);
@@ -176,12 +178,14 @@ export function renderProviderForm(container, options) {
   if (editing || available.length) renderConfig();
   update();
 
-  const showReview = (requirements) => {
+  const showReview = (preview) => {
+    const { requirements } = preview;
     const initial = requirements
       ? grant(requirements, editing ? bindings(provider.capabilities) : {})
       : editing
-        ? grant(provider.capabilities)
+        ? compactGrant(provider.capabilities)
         : {};
+    if (!requirements && initial.workspaces?.own) delete initial.workspaces;
     const json = node('textarea', 'parameter-json');
     json.id = `${id}-capabilities`;
     json.rows = 8;
@@ -203,25 +207,35 @@ export function renderProviderForm(container, options) {
     const render = (capabilities) => {
       access.replaceChildren();
       if (!capabilities) return;
-      access.append(lineList(accessLines(capabilities), 'No access.'));
-      if (editing)
+      access.append(lineList(accessLines(capabilities), choices.pending ? 'Choose workspace access below.' : 'No access.'));
+      if (editing && !choices.pending)
         access.append(
           changeList(
             accessChanges(provider.capabilities, capabilities),
-            'No change to access.',
+            choices.unchanged,
             granted,
           ),
         );
     };
     const choices = choiceFields(
-      requirements,
+      preview,
+      provider,
       initial,
       providers.map((entry) => entry.name),
       `${id}-choice`,
       (patch) => {
         const capabilities = read();
-        if (capabilities) json.value = JSON.stringify(applyChoices(capabilities, patch), null, 2);
-        render(read());
+        if (!capabilities) {
+          if ('own' in patch) {
+            raw.open = true;
+            json.focus();
+          }
+          return;
+        }
+        const next = applyChoices(capabilities, patch);
+        json.value = JSON.stringify(next, null, 2);
+        if ('own' in patch) choices.sync(next);
+        render(next);
       },
     );
     json.addEventListener('input', () => {
@@ -243,8 +257,13 @@ export function renderProviderForm(container, options) {
     render(read());
     return {
       heading,
+      own: requirements?.workspaces === 'own',
       capabilities() {
         const capabilities = parseCapabilities(json.value);
+        choices.validate(capabilities, () => {
+          raw.open = true;
+          json.focus();
+        });
         const [missing] = missingMounts(capabilities);
         if (missing !== undefined) {
           if (!choices.focus(missing)) {
@@ -265,9 +284,9 @@ export function renderProviderForm(container, options) {
       ...(editing && { name: provider.name }),
     };
     const current = generation;
-    const { requirements } = await previewProvider(body);
+    const preview = await previewProvider(body);
     if (current !== generation || !form.isConnected) return;
-    reviewed = { ...body, ...showReview(requirements) };
+    reviewed = { ...body, ...showReview(preview) };
     arm();
     reviewed.heading.focus();
   };
@@ -283,6 +302,8 @@ export function renderProviderForm(container, options) {
   const save = async () => {
     const capabilities = reviewed.capabilities();
     const target = editing ? provider.name : name.value.trim();
+    if (capabilities.workspaces?.own?.startsWith(`${target}:`))
+      throw new Error('Choose a workspace from another provider.');
     try {
       await saveProvider(
         target,
@@ -482,6 +503,13 @@ function providerChange(entry, stored, providers, updates, id) {
   }
   if (!entry.proposed) {
     section.append(node('p', '', 'The new version does not describe what it needs.'));
+    if (stored?.capabilities?.workspaces?.own) {
+      const message = `Remove ${entry.name}’s own workspace access before upgrading.`;
+      section.append(errorLine(message));
+      updates.set(entry.name, () => {
+        throw new Error(message);
+      });
+    }
     return section;
   }
   section.append(
@@ -503,27 +531,36 @@ function providerChange(entry, stored, providers, updates, id) {
   const details = node('div', 'provider-review');
   details.hidden = true;
   const changes = node('div');
-  const render = () =>
-    changes.replaceChildren(
-      changeList(accessChanges(stored.capabilities, next()), 'No change to access.', granted),
-    );
+  const render = () => {
+    changes.replaceChildren();
+    if (!fields.pending)
+      changes.append(changeList(accessChanges(stored.capabilities, next()), fields.unchanged, granted));
+  };
   const fields = choiceFields(
-    entry.proposed,
+    { requirements: entry.proposed, workspace_choices: entry.workspace_choices },
+    stored,
     next(),
     providers.map((provider) => provider.name),
     id,
     (patch) => {
       Object.assign(choices.mounts, patch.mounts);
       if (patch.workspaces) choices.workspaces = patch.workspaces;
+      if ('own' in patch) {
+        choices.own = patch.own;
+        fields.sync(next());
+      }
       render();
     },
   );
   details.append(changes, ...fields.elements);
+  const previous = stored.capabilities?.workspaces;
+  const needsReview = previous?.own || (entry.proposed.workspaces === 'own' && choices.workspaces.length);
   input.onchange = () => {
     details.hidden = !input.checked;
     if (input.checked)
       updates.set(entry.name, () => {
         const capabilities = next();
+        fields.validate(capabilities);
         const [missing] = missingMounts(capabilities);
         if (missing !== undefined) {
           fields.focus(missing);
@@ -531,15 +568,27 @@ function providerChange(entry, stored, providers, updates, id) {
         }
         return capabilities;
       });
+    else if (needsReview)
+      updates.set(entry.name, () => {
+        input.focus();
+        throw new Error(`Review ${entry.name}’s own workspace before upgrading.`);
+      });
     else updates.delete(entry.name);
   };
+  if (needsReview) {
+    section.append(node('p', '', previous?.own
+      ? 'New code needs approval to use the existing workspace and its saved logins.'
+      : 'This version needs its own workspace instead of the role’s. Review the change first.'));
+    input.onchange();
+  }
   render();
   section.append(toggle, details);
   return section;
 }
 
 /** Fields for the parts of a grant only the user chooses, kept in step with `capabilities`. */
-function choiceFields(requirements = {}, capabilities, names, id, onChange) {
+function choiceFields(preview, stored, capabilities, names, id, onChange) {
+  const { requirements = {} } = preview;
   const elements = [];
   const mounts = new Map();
   const required = Array.isArray(requirements.filesystem)
@@ -563,7 +612,7 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
   const workspaces = [];
   if (requirements.workspaces === true) {
     const element = node('div', 'parameter-field');
-    const heading = node('div', 'parameter-heading', 'Workspaces from');
+    const heading = node('div', 'parameter-heading', 'Role workspace via');
     heading.id = `${id}-workspaces`;
     const options = node('fieldset', 'parameter-options');
     options.setAttribute('aria-labelledby', heading.id);
@@ -588,7 +637,13 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
     );
     elements.push(element);
   }
+  const previous = stored?.capabilities?.workspaces?.own;
+  const own = requirements.workspaces === 'own' || previous
+    ? ownWorkspace(preview, previous, id, onChange)
+    : null;
+  if (own) elements.push(...own.elements);
   const sync = (capabilities) => {
+    own?.sync(capabilities);
     const chosen = bindings(capabilities);
     for (const [guest, input] of mounts)
       input.value = Object.hasOwn(chosen.mounts, guest) ? chosen.mounts[guest] : '';
@@ -598,9 +653,93 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
   return {
     elements,
     sync,
+    get pending() {
+      return own?.pending;
+    },
+    unchanged: previous ? 'Confirm workspace access again.' : 'No change to access.',
+    validate(current, focusJson) {
+      try {
+        workspaceChoice(preview, current);
+      } catch (error) {
+        focusJson?.();
+        throw error;
+      }
+      own?.validate();
+    },
     focus(guest) {
       mounts.get(guest)?.focus();
       return mounts.has(guest);
+    },
+  };
+}
+
+function ownWorkspace(preview, previous, id, onChange) {
+  const elements = [];
+  const select = node('select');
+  const choices = preview.workspace_choices ?? [];
+  const requested = preview.requirements?.workspaces === 'own';
+  if (requested) {
+    select.id = `${id}-own`;
+    select.append(new Option('Choose…', ''), new Option('No access', 'none'));
+    for (const { own, account } of choices) select.append(new Option(`${own} · ${account}`, own));
+    select.onchange = () => {
+      const target = choices.find((entry) => entry.own === select.value);
+      onChange({ own: target ? { own: target.own, review: target.review } : null });
+    };
+    elements.push(
+      field(
+        'This provider’s own workspace',
+        select,
+        'One persistent workspace across calls. Roles can’t open it. Without access, calls that need it won’t work.',
+      ),
+    );
+    if (!choices.length)
+      elements.push(node('p', '', 'No trusted workspace available. Configure and sign in to an eligible provider first.'));
+  }
+  if (previous)
+    elements.push(node('p', '', `Current: ${previous}. Detached workspaces need separate cleanup. Charges may continue.`));
+  const consent = node('label', 'parameter-option');
+  const check = node('input');
+  check.type = 'checkbox';
+  const text = node('span');
+  consent.append(check, text);
+  elements.push(consent);
+  return {
+    elements,
+    get pending() {
+      return requested && !select.value;
+    },
+    sync(current) {
+      check.checked = false;
+      let target;
+      try {
+        target = workspaceChoice(preview, current);
+      } catch {
+        select.value = '';
+        consent.hidden = true;
+        return;
+      }
+      if (target) select.value = target.own;
+      else if (select.value !== 'none') select.value = '';
+      consent.hidden = !target && (!previous || (requested && !select.value));
+      if (!target) {
+        text.textContent = `Detach the workspace on ${previous} without erasing it.`;
+        return;
+      }
+      const action = target.reuse
+        ? 'Keep the existing workspace.'
+        : previous ? 'Detach the old workspace and start fresh.' : 'Start a new workspace.';
+      text.textContent = `${action} Trust this plugin and ${target.plugin} (${target.own}, ${target.account}) with files and saved logins. Commands can use the network and incur charges.`;
+    },
+    validate() {
+      if (this.pending) {
+        select.focus();
+        throw new Error('Choose a workspace or select No access.');
+      }
+      if (!consent.hidden && !check.checked) {
+        check.focus();
+        throw new Error('Confirm the workspace change first.');
+      }
     },
   };
 }

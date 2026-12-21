@@ -113,11 +113,15 @@ function access(key, value) {
     if (key === 'filesystem' && value.every(isObject)) return value.map(mount);
     if (key === 'process' && value.every(isObject)) return value.map(command);
     if (key === 'workspaces' && value.every((name) => typeof name === 'string'))
-      return value.map((name) => ({ text: `Use workspaces from ${name}` }));
+      return value.map((name) => ({ text: `Use the role’s workspace via ${name}` }));
   }
   if (key === 'process' && value === true)
     return [{ text: 'Run any program on the server', risk: true }];
-  if (key === 'workspaces' && value === true) return [{ text: 'Use workspaces' }];
+  if (key === 'workspaces' && value === true) return [{ text: 'Use the role’s workspace' }];
+  if (key === 'workspaces' && value === 'own')
+    return [{ text: 'Run any command in this provider’s own workspace', risk: true }];
+  if (key === 'workspaces' && isObject(value) && typeof value.own === 'string')
+    return [{ text: `Run any command in this provider’s own workspace on ${value.own}`, risk: true }];
   if (key === 'roles' && value === true) return [{ text: 'Read and write roles', risk: true }];
   if (key === 'roles' && value === 'read') return [{ text: 'Read roles' }];
   // Agents follow the skills they load, so writing one changes what those agents do.
@@ -192,10 +196,15 @@ export function bindings(capabilities = {}) {
 }
 
 /** Capabilities filling in a plugin's requirements with the user's choices, without empty grants. */
-export function grant(requirements = {}, { mounts = {}, workspaces = [] } = {}) {
+export function grant(requirements = {}, { mounts = {}, workspaces = [], own } = {}) {
   const capabilities = applyChoices(requirements, { mounts });
-  if (typeof requirements.workspaces === 'boolean')
-    capabilities.workspaces = requirements.workspaces ? [...workspaces] : [];
+  delete capabilities.workspaces;
+  if (requirements.workspaces === true && workspaces.length) capabilities.workspaces = [...workspaces];
+  if (requirements.workspaces === 'own' && own) capabilities.workspaces = own;
+  return compactGrant(capabilities);
+}
+
+export function compactGrant(capabilities = {}) {
   return Object.fromEntries(
     Object.entries(capabilities).filter(
       ([, value]) => value !== false && value !== null && !emptyList(value),
@@ -204,7 +213,7 @@ export function grant(requirements = {}, { mounts = {}, workspaces = [] } = {}) 
 }
 
 /** Sets chosen host directories by guest path and, when given, the workspace providers. */
-export function applyChoices(capabilities, { mounts = {}, workspaces } = {}) {
+export function applyChoices(capabilities, { mounts = {}, workspaces, own } = {}) {
   const result = { ...capabilities };
   if (Array.isArray(capabilities.filesystem))
     result.filesystem = capabilities.filesystem.map((entry) => {
@@ -213,7 +222,24 @@ export function applyChoices(capabilities, { mounts = {}, workspaces } = {}) {
       return mounts[entry.guest_path] ? { host_path: mounts[entry.guest_path], ...rest } : rest;
     });
   if (workspaces) result.workspaces = [...workspaces];
+  if (own === null) delete result.workspaces;
+  else if (own) result.workspaces = own;
   return result;
+}
+
+/** Only the exact target reviewed by Fleet, never a role namespace or a plugin suggestion. */
+export function workspaceChoice(review, capabilities) {
+  const value = capabilities.workspaces;
+  if (value === undefined) return null;
+  if (review.requirements?.workspaces !== 'own') {
+    if (Array.isArray(value) && value.every((name) => typeof name === 'string')) return null;
+  } else if (isObject(value) && Object.keys(value).length === 2) {
+    const match = review.workspace_choices?.find(
+      (entry) => entry.own === value.own && entry.review === value.review,
+    );
+    if (match) return match;
+  }
+  throw new Error('Choose workspace access from this review or remove it from the JSON.');
 }
 
 /** Guest paths of mounts that have no host directory yet. */
@@ -225,7 +251,7 @@ export function missingMounts(capabilities) {
 
 /** Whether two grants allow the same access, ignoring empty grants and key order. */
 export function sameGrant(a, b) {
-  return canonical(grant(a)) === canonical(grant(b));
+  return canonical(compactGrant(a)) === canonical(compactGrant(b));
 }
 
 function canonical(value) {
@@ -242,6 +268,7 @@ function canonical(value) {
 export function changesGrant(entry, stored) {
   if (!stored || !readable(stored) || entry.error || !entry.proposed) return false;
   const choices = bindings(stored.capabilities);
+  if (entry.proposed.workspaces === 'own') return true;
   const unchosen = entry.proposed.workspaces === true && !choices.workspaces.length;
   return unchosen || !sameGrant(stored.capabilities, grant(entry.proposed, choices));
 }

@@ -28,6 +28,7 @@ import {
   saveProvider,
   upgradePlugin,
   validName,
+  workspaceChoice,
 } from '../public/providers.js';
 
 const texts = (capabilities) => accessLines(capabilities).map((line) => line.text);
@@ -72,8 +73,8 @@ test('describes each capability in plain words', () => {
       'Mount ./files read-only at /files',
       'Keep private workers between calls',
       'Read saved sign-ins for this provider',
-      'Use workspaces from sandbox',
-      'Use workspaces from agents',
+      'Use the role’s workspace via sandbox',
+      'Use the role’s workspace via agents',
       'Read roles',
       'Create agents, message them and read their history',
       'Read and cancel the agent’s other tool calls',
@@ -82,7 +83,7 @@ test('describes each capability in plain words', () => {
   );
   assert.deepEqual(
     texts({ workspaces: true, roles: false, http: [], blobs: false, registry: false }),
-    ['Use workspaces'],
+    ['Use the role’s workspace'],
   );
 });
 
@@ -241,6 +242,35 @@ test('an upgrade keeps the directories and workspace providers a provider was gi
     credentials: true,
     workspaces: ['sandbox', 'agents'],
   });
+});
+
+test('a request for its own workspace never supplies a target or borrows role access', () => {
+  const own = { own: 'dev:default', review: 'a-7' };
+  const requirements = { workspaces: 'own' };
+  const stored = { plugin: 'model', capabilities: { workspaces: own } };
+  assert.deepEqual(grant(requirements, bindings(stored.capabilities)), {});
+  assert.deepEqual(grant(requirements, { workspaces: ['dev'] }), {});
+  assert.deepEqual(grant({ workspaces: own }), {});
+  assert.deepEqual(grant({ workspaces: true }, { own }), {});
+  assert.deepEqual(grant(requirements, { own }), stored.capabilities);
+  assert.deepEqual(applyChoices(stored.capabilities, { own: null }), {});
+  assert.equal(changesGrant({ proposed: requirements }, stored), true);
+  assert.deepEqual(accessLines(stored.capabilities), [
+    { text: 'Run any command in this provider’s own workspace on dev:default', risk: true },
+  ]);
+});
+
+test('JSON cannot substitute another workspace, stale approval, or a role grant', () => {
+  const target = { own: 'dev:default', review: 'a-7' };
+  const choice = { ...target, account: 'Team', plugin: 'machines' };
+  const review = { requirements: { workspaces: 'own' }, workspace_choices: [choice] };
+  assert.equal(workspaceChoice(review, {}), null);
+  assert.equal(workspaceChoice(review, { workspaces: target }), choice);
+  for (const workspaces of [true, 'own', ['dev'], { ...target, review: 'old' },
+    { ...target, own: 'other:default' }, { ...target, id: '22' }])
+    assert.throws(() => workspaceChoice(review, { workspaces }), /review/);
+  assert.throws(() => workspaceChoice({}, { workspaces: target }), /review/);
+  assert.throws(() => workspaceChoice({ requirements: { workspaces: true } }, { workspaces: target }), /review/);
 });
 
 test('leaves untouched and emptied secrets out of the config', () => {

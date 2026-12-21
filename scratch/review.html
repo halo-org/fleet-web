@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspace review · Offline fixture</title>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/roles.css">
+<link rel="stylesheet" href="/connections.css">
+<style>
+  main { margin: auto; padding: 16px; width: min(100%, 612px); min-width: 0; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; }
+  h1 { font-size: 18px; overflow-wrap: anywhere; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<main class="providers-view">
+  <p class="role-section-heading">Offline fixture · In memory only</p>
+  <nav></nav>
+  <h1 tabindex="-1"></h1>
+  <div id="form"></div>
+  <pre></pre>
+</main>
+<script type="module">
+  import { renderProviderForm, renderPluginForm } from '/provider-forms.js';
+  import { listProviders } from '/providers.js';
+
+  const container = document.querySelector('#form');
+  const heading = document.querySelector('h1');
+  const json = document.querySelector('pre');
+  const plugins = ['model', 'tools', 'skills', 'machines', 'legacy'].map((name) => ({ name, status: 'loaded' }));
+  plugins[0].schema = { properties: { remote: { type: 'boolean', title: 'Use remote API instead of a workspace' } } };
+  async function show(action, name) {
+    const providers = await listProviders();
+    const nav = document.querySelector('nav');
+    nav.replaceChildren();
+    function link(text, open) {
+      const button = document.createElement('button');
+      button.textContent = text;
+      button.className = 'outline-button';
+      button.onclick = open;
+      nav.append(button);
+    }
+    link('Add provider', () => show('new'));
+    for (const entry of providers.filter((p) => p.capabilities))
+      link(`Edit ${entry.name}`, () => show('edit', entry.name));
+    link('Upgrade model', () => show('upgrade'));
+    const provider = providers.find((p) => p.name === name);
+    heading.textContent = action === 'new' ? 'Add provider' : action === 'upgrade' ? 'Upgrade model' : `Edit ${name}`;
+    heading.focus();
+    json.textContent = provider ? JSON.stringify(provider, null, 2) : '';
+    const options = {
+      plugins, providers, provider,
+      onSaved: (target) => show('edit', action === 'upgrade' ? 'personal' : target),
+      onCancel: () => show('new'),
+      onConflict: () => show(action, name),
+    };
+    if (action === 'upgrade') {
+      const plugin = { name: 'model', url: 'https://example.invalid/model', version: '1', sha256: 'a'.repeat(64) };
+      renderPluginForm(container, { ...options, plugin });
+    } else renderProviderForm(container, options);
+  }
+  show('new');
+</script>
+</html>

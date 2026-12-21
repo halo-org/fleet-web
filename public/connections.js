@@ -477,7 +477,10 @@ function confirmDelete(current, provider) {
   confirm(current, `delete:${provider.name}`, {
     title: `Delete ${provider.name}?`,
     description:
-      'Its saved sign-ins are deleted too. Roles that use it stop working until it is recreated.',
+      (provider.capabilities?.workspaces?.own
+        ? 'Fleet deletes its saved sign-ins, not the workspace or logins inside it. Arrange separate cleanup to avoid ongoing charges. '
+        : 'Its saved sign-ins are deleted too. ') +
+      'Roles that use it stop working until it is recreated.',
     label: 'Delete provider',
     busyLabel: 'Deleting…',
     action: () => deleteProvider(provider.name, provider.version),
