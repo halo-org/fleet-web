@@ -1,6 +1,46 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { attemptText, offersPaste, signInChoices, startAuthorization } from '../public/sign-in.js';
+import {
+  attemptText,
+  nativeSignIn,
+  offersPaste,
+  signInChoices,
+  signInUrl,
+  startAuthorization,
+} from '../public/sign-in.js';
+
+test('native sign-in exposes only HTTPS links without credentials', () => {
+  for (const url of [
+    'javascript:bad',
+    'http://example.org',
+    '/relative',
+    'https://user@example.org',
+  ])
+    assert.equal(signInUrl(url), null);
+  assert.equal(signInUrl('https://auth.example.org/login').host, 'auth.example.org');
+});
+
+test('native sign-in is provider-bound; a code is never replayed or sent as a callback', async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (path, { method, body, headers }) => {
+    requests.push([method, path, body, headers['if-match']]);
+    if (body) throw new Error('Lost reply');
+    return Response.json({ status: 'pending' });
+  });
+  const provider = { name: 'harness', version: '42' };
+  await nativeSignIn(provider, 'start');
+  await nativeSignIn(provider, 'status');
+  await assert.rejects(nativeSignIn(provider, 'code', { id: 'a', code: 'x\ny' }));
+  await assert.rejects(nativeSignIn(provider, 'code', { id: 'a', code: '123' }), /Lost reply/);
+  await nativeSignIn(provider, 'cancel', { id: 'a' });
+  const path = '/api/providers/harness/sign-in';
+  assert.deepEqual(requests, [
+    ['POST', path, undefined, '"42"'],
+    ['GET', path, undefined, '"42"'],
+    ['POST', `${path}/a/code`, '{"code":"123"}', '"42"'],
+    ['DELETE', `${path}/a`, undefined, '"42"'],
+  ]);
+});
 
 const registered = {
   name: 'registered',

@@ -144,6 +144,19 @@
   gap: 8px;
   padding: 14px 16px 16px;
 }
+.native-controls {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+.native-controls .text-button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.native-controls:empty {
+  display: none;
+}
 .connection-card + .connection-card {
   margin-top: 8px;
 }

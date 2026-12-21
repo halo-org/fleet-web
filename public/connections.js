@@ -1,5 +1,6 @@
 import { request } from './api.js';
 import { enter, removeClosed } from './motion.js';
+import { showNativeSignIn } from './native-sign-in.js';
 import { node, renderConfirmation } from './render.js';
 import { renderRoleError } from './role-view.js';
 import { attemptText, offersPaste, signInChoices, startAuthorization } from './sign-in.js';
@@ -83,6 +84,7 @@ export function openProviders(container, route, onChange) {
 /** Leaves the open page, discarding its form and cancelling its confirmation. */
 export function closeProviders() {
   previous = page?.hash ?? null;
+  page?.stopSignIn?.();
   page?.confirmation?.dialog.close();
   page?.container.replaceChildren();
   page = null;
@@ -218,6 +220,7 @@ function controlFor(container, key) {
 }
 
 function missing(current, message) {
+  current.stopSignIn?.();
   current.regions = null;
   current.edit = '';
   current.upgrade = '';
@@ -256,14 +259,27 @@ function drawProvider(current, provider, managed) {
   if (!current.regions) {
     current.regions = {
       top: node('div', 'provider-region'),
+      native: node('section', 'role-section'),
       cards: node('section', 'role-section provider-connections'),
       details: node('div', 'provider-region'),
     };
     current.regions.cards.append(node('h2', 'role-section-heading', 'Sign-in'));
-    const { top, cards, details } = current.regions;
-    current.container.replaceChildren(top, current.alert, cards, details);
+    const { top, native, cards, details } = current.regions;
+    current.container.replaceChildren(top, current.alert, native, cards, details);
   }
-  const { top, cards, details } = current.regions;
+  const { top, native, cards, details } = current.regions;
+  const available =
+    provider.status === 'loaded' &&
+    provider.native_sign_in === true &&
+    provider.version &&
+    typeof provider.capabilities?.environment === 'string';
+  if (!available || native.version !== provider.version) {
+    current.stopSignIn?.();
+    native.hidden = !available;
+    native.version = available ? provider.version : null;
+    native.replaceChildren();
+    if (available) current.stopSignIn = showNativeSignIn(native, provider);
+  }
   const signature = JSON.stringify([provider, managed]);
   redraw(top, signature, () => renderProviderTop(provider));
   drawCards(

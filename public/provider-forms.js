@@ -203,7 +203,10 @@ export function renderProviderForm(container, options) {
     const render = (capabilities) => {
       access.replaceChildren();
       if (!capabilities) return;
-      access.append(lineList(accessLines(capabilities), 'No access.'));
+      const lines = accessLines(capabilities);
+      if (requirements?.environment === true && !capabilities.environment)
+        lines.push(...accessLines({ environment: true }));
+      access.append(lineList(lines, 'No access.'));
       if (editing)
         access.append(
           changeList(
@@ -213,17 +216,12 @@ export function renderProviderForm(container, options) {
           ),
         );
     };
-    const choices = choiceFields(
-      requirements,
-      initial,
-      providers.map((entry) => entry.name),
-      `${id}-choice`,
-      (patch) => {
-        const capabilities = read();
-        if (capabilities) json.value = JSON.stringify(applyChoices(capabilities, patch), null, 2);
-        render(read());
-      },
-    );
+    const choices = choiceFields(requirements, initial, providers, `${id}-choice`, (patch) => {
+      if (patch.environment) showLine(error, '');
+      const capabilities = read();
+      if (capabilities) json.value = JSON.stringify(applyChoices(capabilities, patch), null, 2);
+      render(read());
+    });
     json.addEventListener('input', () => {
       const capabilities = read();
       if (capabilities) choices.sync(capabilities);
@@ -245,6 +243,7 @@ export function renderProviderForm(container, options) {
       heading,
       capabilities() {
         const capabilities = parseCapabilities(json.value);
+        choices.checkEnvironment();
         const [missing] = missingMounts(capabilities);
         if (missing !== undefined) {
           if (!choices.focus(missing)) {
@@ -507,23 +506,19 @@ function providerChange(entry, stored, providers, updates, id) {
     changes.replaceChildren(
       changeList(accessChanges(stored.capabilities, next()), 'No change to access.', granted),
     );
-  const fields = choiceFields(
-    entry.proposed,
-    next(),
-    providers.map((provider) => provider.name),
-    id,
-    (patch) => {
-      Object.assign(choices.mounts, patch.mounts);
-      if (patch.workspaces) choices.workspaces = patch.workspaces;
-      render();
-    },
-  );
+  const fields = choiceFields(entry.proposed, next(), providers, id, (patch) => {
+    Object.assign(choices.mounts, patch.mounts);
+    if (patch.workspaces) choices.workspaces = patch.workspaces;
+    if (patch.environment !== undefined) choices.environment = patch.environment;
+    render();
+  });
   details.append(changes, ...fields.elements);
   input.onchange = () => {
     details.hidden = !input.checked;
     if (input.checked)
       updates.set(entry.name, () => {
         const capabilities = next();
+        fields.checkEnvironment();
         const [missing] = missingMounts(capabilities);
         if (missing !== undefined) {
           fields.focus(missing);
@@ -539,7 +534,7 @@ function providerChange(entry, stored, providers, updates, id) {
 }
 
 /** Fields for the parts of a grant only the user chooses, kept in step with `capabilities`. */
-function choiceFields(requirements = {}, capabilities, names, id, onChange) {
+function choiceFields(requirements = {}, capabilities, providers, id, onChange) {
   const elements = [];
   const mounts = new Map();
   const required = Array.isArray(requirements.filesystem)
@@ -560,8 +555,30 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
       ),
     );
   });
+  let environment;
+  if (requirements.environment === true) {
+    environment = node('select');
+    environment.id = `${id}-environment`;
+    environment.required = true;
+    environment.add(new Option('Choose a workspace provider', ''));
+    for (const provider of providers) {
+      if (provider.environment_host && provider.status === 'loaded')
+        environment.add(new Option(provider.name, provider.name));
+    }
+    environment.onchange = () => onChange({ environment: environment.value });
+    elements.push(
+      field(
+        'Dedicated environment',
+        environment,
+        environment.length > 1
+          ? 'The plugin can install software and keep its CLI signed in here. Separate from agent workspaces. Usage may incur charges.'
+          : 'Add a workspace provider that supports dedicated environments first.',
+      ),
+    );
+  }
   const workspaces = [];
   if (requirements.workspaces === true) {
+    const names = providers.map((provider) => provider.name);
     const element = node('div', 'parameter-field');
     const heading = node('div', 'parameter-heading', 'Workspaces from');
     heading.id = `${id}-workspaces`;
@@ -590,6 +607,7 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
   }
   const sync = (capabilities) => {
     const chosen = bindings(capabilities);
+    if (environment) environment.value = chosen.environment ?? '';
     for (const [guest, input] of mounts)
       input.value = Object.hasOwn(chosen.mounts, guest) ? chosen.mounts[guest] : '';
     for (const input of workspaces) input.checked = chosen.workspaces.includes(input.value);
@@ -598,6 +616,12 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
   return {
     elements,
     sync,
+    checkEnvironment() {
+      if (environment && !environment.value) {
+        environment.focus();
+        throw new Error('Choose a dedicated environment provider.');
+      }
+    },
     focus(guest) {
       mounts.get(guest)?.focus();
       return mounts.has(guest);

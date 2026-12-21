@@ -118,6 +118,12 @@ function access(key, value) {
   if (key === 'process' && value === true)
     return [{ text: 'Run any program on the server', risk: true }];
   if (key === 'workspaces' && value === true) return [{ text: 'Use workspaces' }];
+  if (key === 'environment' && (value === true || typeof value === 'string')) {
+    const host = value === true ? '' : ` on ${value}`;
+    return [
+      { text: `Run software in a dedicated environment${host} and use its sign-in`, risk: true },
+    ];
+  }
   if (key === 'roles' && value === true) return [{ text: 'Read and write roles', risk: true }];
   if (key === 'roles' && value === 'read') return [{ text: 'Read roles' }];
   // Agents follow the skills they load, so writing one changes what those agents do.
@@ -188,12 +194,17 @@ export function bindings(capabilities = {}) {
         .map((entry) => [entry.guest_path, entry.host_path]),
     ),
     workspaces: Array.isArray(capabilities.workspaces) ? capabilities.workspaces : [],
+    ...(typeof capabilities.environment === 'string' && { environment: capabilities.environment }),
   };
 }
 
 /** Capabilities filling in a plugin's requirements with the user's choices, without empty grants. */
-export function grant(requirements = {}, { mounts = {}, workspaces = [] } = {}) {
+export function grant(requirements = {}, { mounts = {}, workspaces = [], environment } = {}) {
   const capabilities = applyChoices(requirements, { mounts });
+  if (requirements.environment === true) {
+    delete capabilities.environment;
+    if (environment) capabilities.environment = environment;
+  }
   if (typeof requirements.workspaces === 'boolean')
     capabilities.workspaces = requirements.workspaces ? [...workspaces] : [];
   return Object.fromEntries(
@@ -204,7 +215,7 @@ export function grant(requirements = {}, { mounts = {}, workspaces = [] } = {}) 
 }
 
 /** Sets chosen host directories by guest path and, when given, the workspace providers. */
-export function applyChoices(capabilities, { mounts = {}, workspaces } = {}) {
+export function applyChoices(capabilities, { mounts = {}, workspaces, environment } = {}) {
   const result = { ...capabilities };
   if (Array.isArray(capabilities.filesystem))
     result.filesystem = capabilities.filesystem.map((entry) => {
@@ -213,6 +224,8 @@ export function applyChoices(capabilities, { mounts = {}, workspaces } = {}) {
       return mounts[entry.guest_path] ? { host_path: mounts[entry.guest_path], ...rest } : rest;
     });
   if (workspaces) result.workspaces = [...workspaces];
+  if (environment) result.environment = environment;
+  if (environment === '') delete result.environment;
   return result;
 }
 
@@ -242,7 +255,9 @@ function canonical(value) {
 export function changesGrant(entry, stored) {
   if (!stored || !readable(stored) || entry.error || !entry.proposed) return false;
   const choices = bindings(stored.capabilities);
-  const unchosen = entry.proposed.workspaces === true && !choices.workspaces.length;
+  const unchosen =
+    (entry.proposed.workspaces === true && !choices.workspaces.length) ||
+    (entry.proposed.environment === true && !choices.environment);
   return unchosen || !sameGrant(stored.capabilities, grant(entry.proposed, choices));
 }
 

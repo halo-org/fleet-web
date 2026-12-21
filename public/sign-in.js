@@ -2,6 +2,30 @@ import { request } from './api.js';
 
 const loopback = ['127.0.0.1', 'localhost', '[::1]'];
 
+/** The CLI owns the exchange. Only a short code can go back, once, to this attempt. */
+export async function nativeSignIn(provider, action, { id, code, signal } = {}) {
+  const path = `/providers/${encodeURIComponent(provider.name)}/sign-in`;
+  const options = { version: provider.version, signal };
+  if (action === 'status') return request(path, options);
+  if (action === 'start') return request(path, { ...options, method: 'POST' });
+  if (!id || !validAttempt(id)) throw new Error('Missing sign-in attempt.');
+  if (action === 'cancel') return request(`${path}/${id}`, { ...options, method: 'DELETE' });
+  if (action !== 'code' || typeof code !== 'string' || !/^[A-Za-z0-9._~#=-]{1,256}$/.test(code))
+    throw new Error('Enter only the short sign-in code.');
+  return request(`${path}/${id}/code`, { ...options, method: 'POST', body: { code } });
+}
+
+export function validAttempt(id) {
+  return typeof id === 'string' && /^[\w-]{1,128}$/.test(id);
+}
+
+export function signInUrl(value) {
+  if (typeof value !== 'string' || !value.startsWith('https://') || !URL.canParse(value))
+    return null;
+  const url = new URL(value);
+  return url.protocol === 'https:' && !url.username && !url.password ? url : null;
+}
+
 export function signInChoices(connection) {
   const methods = connection.methods.filter(
     (method) =>

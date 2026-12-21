@@ -23,6 +23,10 @@ PORT=3001 FLEET_API_URL=http://127.0.0.1:1338 npm start
 
 `HOST` defaults to `127.0.0.1`. Use `HOST=0.0.0.0` to make the UI reachable from another device on your network. The UI shows a sign-in page for the token set in the backend's `FLEET_ADMIN_TOKEN` and stores the session in an HttpOnly cookie. HTTPS is needed for installation, offline caching, and clipboard support when accessed through a non-localhost address.
 
+## Scratch: provider-native sign-in
+
+Use the [offline Fleet probe](https://github.com/halo-org/fleet/tree/scratch/native-sign-in-ae49d938/probes/native-sign-in) for the demo, contract and limitations. This is not an API in the Fleet binary. Only supporting providers offer **CLI sign-in**. Access review asks for one dedicated environment host, not a role workspace. Open the CLI’s HTTPS link, send a short code only when prompted, or cancel. Leaving the page stops polling; returning checks status. Fleet Web does not store the code or complete an OAuth callback for the CLI.
+
 ## Providers
 
 **Providers**, under **Settings**, lists the providers grouped under the plugin they use, by name, with plugins in use first. Each provider shows whether it failed to load, needs a sign-in or asks for more access, with a colored dot, or who it is signed in as. Selecting one opens its page, with Fleet's load error, its sign-in connections, its configuration and the access it was granted. Configuration values are shown as text, lists and named rows. Only values nested too deep to lay out are shown as JSON. Backends without `GET /plugins` show the same list and pages, read-only.

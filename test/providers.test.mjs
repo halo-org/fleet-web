@@ -221,6 +221,17 @@ test('applies changed choices to edited capabilities', () => {
   );
 });
 
+test('a dedicated environment is a separate, explicit grant, not agent workspace access', () => {
+  const required = { environment: true };
+  assert.deepEqual(grant(required, { workspaces: ['host'] }), {});
+  const chosen = applyChoices({}, { environment: 'host' });
+  assert.deepEqual(chosen, { environment: 'host' });
+  assert.deepEqual(grant(required, bindings(chosen)), chosen);
+  assert.deepEqual(applyChoices(chosen, { environment: '' }), {});
+  assert.equal(accessLines(chosen)[0].risk, true);
+  assert.equal(changesGrant({ proposed: required }, { plugin: 'cli' }), true);
+});
+
 test('an upgrade keeps the directories and workspace providers a provider was given', () => {
   const current = {
     filesystem: [{ host_path: '/srv/state', guest_path: '/state', read_only: true }],
