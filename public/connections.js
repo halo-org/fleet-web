@@ -477,6 +477,7 @@ function confirmDelete(current, provider) {
   confirm(current, `delete:${provider.name}`, {
     title: `Delete ${provider.name}?`,
     description:
+      (provider.capabilities?.workspace ? 'This releases its workspace and may delete its files. ' : '') +
       'Its saved sign-ins are deleted too. Roles that use it stop working until it is recreated.',
     label: 'Delete provider',
     busyLabel: 'Deleting…',

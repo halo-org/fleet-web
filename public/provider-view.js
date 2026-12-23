@@ -126,6 +126,8 @@ export function renderProviderDetails(provider, { managed, onDelete }) {
     );
   if (provider.capabilities)
     parts.push(section('Access', [accessList(accessLines(provider.capabilities))]));
+  if (provider.capabilities?.workspace)
+    parts.push(section('Provider workspace', [renderValue(provider.capabilities.workspace)]));
   if (managed) parts.push(deleteButton('Delete provider', `delete:${provider.name}`, onDelete));
   return parts;
 }

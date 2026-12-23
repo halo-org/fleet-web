@@ -7,6 +7,7 @@ import {
   roleFields,
   roleLoadError,
   settingsSchema,
+  workspaceSchema,
 } from '../public/role-editor.js';
 import { fieldKind } from '../public/schema.js';
 
@@ -241,4 +242,23 @@ test('a missing role is not retried, while a failed load is', () => {
   assert.equal(roleLoadError('reviewer', new TypeError('Failed to fetch')).missing, false);
   // Only a role by name can be missing. The list failing to load is always retried.
   assert.equal(roleLoadError(undefined, failure(404)).missing, false);
+});
+
+test('role parameters can supply workspace configuration required of providers', () => {
+  const backend = {
+    name: 'host:default',
+    extensions: { 'fleet.schema': {
+      type: 'object',
+      properties: { cwd: { type: 'string' } },
+      required: ['cwd'],
+    } },
+  };
+  const role = workspaceSchema(backend, true);
+  assert.deepEqual(role.required, []);
+  assert.equal(role.properties.config.required, undefined);
+  assert.ok(role.properties.id);
+  const provider = workspaceSchema(backend, false);
+  assert.deepEqual(provider.required, ['config']);
+  assert.deepEqual(provider.properties.config.required, ['cwd']);
+  assert.equal(provider.properties.id, undefined);
 });

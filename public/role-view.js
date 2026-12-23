@@ -3,6 +3,7 @@ import { node, icon, copyButton, markdown, renderConfirmation } from './render.j
 import { fieldSettings, settingsSchema } from './role-editor.js';
 import { targetPath, targetValue } from './role-targets.js';
 import { lookUpTools } from './role-tools.js';
+import { workspaceField } from './workspaces.js';
 import { parameterField } from './roles.js';
 import { schemaSummary } from './schema.js';
 import { maxTitleLength } from './titles.js';
@@ -280,7 +281,11 @@ function settingsFields(edit) {
       if (content.childElementCount) return;
       fields = false;
     }
-    group = fields ? fieldGroup(settingsSchema, value, 'role-settings', parameterField) : null;
+    const field = (name, definition, initial, prefix) =>
+      name === 'workspace'
+        ? workspaceField(prefix, initial.workspace, { role: true })
+        : parameterField(name, definition, initial, prefix);
+    group = fields ? fieldGroup(settingsSchema, value, 'role-settings', field) : null;
     group?.element.classList.add('field-sections');
     json.value = edit.fields.settings;
     toggle.textContent = group ? 'Edit as JSON' : 'Edit as fields';
