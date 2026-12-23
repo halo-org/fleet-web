@@ -110,6 +110,8 @@ function access(key, value) {
   if (Array.isArray(value)) {
     if (key === 'http' && value.every((origin) => typeof origin === 'string'))
       return value.map((origin) => ({ text: `Send requests to ${origin}` }));
+    if (key === 'websockets' && value.every((origin) => typeof origin === 'string'))
+      return value.map((origin) => ({ text: `Open WebSockets to ${origin}` }));
     if (key === 'filesystem' && value.every(isObject)) return value.map(mount);
     if (key === 'process' && value.every(isObject)) return value.map(command);
     if (key === 'workspaces' && value.every((name) => typeof name === 'string'))

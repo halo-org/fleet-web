@@ -51,6 +51,7 @@ test('describes each capability in plain words', () => {
     texts({
       blobs: true,
       http: ['https://api.openai.com', 'https://*.example.com'],
+      websockets: ['wss://api.example.com'],
       filesystem: [
         { guest_path: '/state', read_only: false },
         { host_path: './files', guest_path: '/files', read_only: true },
@@ -68,6 +69,7 @@ test('describes each capability in plain words', () => {
       'Read and create attachments',
       'Send requests to https://api.openai.com',
       'Send requests to https://*.example.com',
+      'Open WebSockets to wss://api.example.com',
       'Mount a directory at /state',
       'Mount ./files read-only at /files',
       'Keep private workers between calls',
