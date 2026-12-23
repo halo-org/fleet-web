@@ -718,3 +718,16 @@ test('reports other failures to list plugins', async (context) => {
   );
   await assert.rejects(listPlugins(), /Store unavailable/);
 });
+
+test('a provider workspace is an explicit choice, independent of role access', () => {
+  const workspace = { name: 'compute:default', config: { setup: 'one\ntwo' } };
+  const requested = { workspace: true, workspaces: true };
+  assert.deepEqual(grant(requested), {});
+  const chosen = applyChoices({}, { workspace, workspaces: ['tools'] });
+  assert.deepEqual(grant(requested, bindings(chosen)), chosen);
+  assert.deepEqual(grant({ workspace: false }, bindings(chosen)), { workspace });
+  assert.equal(accessLines(chosen)[0].risk, true);
+  assert.equal(changesGrant({ proposed: requested }, { plugin: 'model', capabilities: chosen }), false);
+  assert.equal(changesGrant({ proposed: { workspace: true } }, { plugin: 'model', capabilities: {} }), true);
+  assert.deepEqual(applyChoices(chosen, { workspace: null }), { workspaces: ['tools'] });
+});

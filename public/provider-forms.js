@@ -1,4 +1,6 @@
 import { node, icon } from './render.js';
+import { renderValue } from './value-view.js';
+import { workspaceField } from './workspaces.js';
 import { parameterField } from './roles.js';
 import {
   accessChanges,
@@ -244,6 +246,7 @@ export function renderProviderForm(container, options) {
     return {
       heading,
       capabilities() {
+        choices.check();
         const capabilities = parseCapabilities(json.value);
         const [missing] = missingMounts(capabilities);
         if (missing !== undefined) {
@@ -514,6 +517,7 @@ function providerChange(entry, stored, providers, updates, id) {
     id,
     (patch) => {
       Object.assign(choices.mounts, patch.mounts);
+      if ('workspace' in patch) choices.workspace = patch.workspace;
       if (patch.workspaces) choices.workspaces = patch.workspaces;
       render();
     },
@@ -523,6 +527,7 @@ function providerChange(entry, stored, providers, updates, id) {
     details.hidden = !input.checked;
     if (input.checked)
       updates.set(entry.name, () => {
+        fields.check();
         const capabilities = next();
         const [missing] = missingMounts(capabilities);
         if (missing !== undefined) {
@@ -560,6 +565,18 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
       ),
     );
   });
+  let workspace;
+  if (requirements.workspace === true || capabilities.workspace) {
+    elements.push(node('p', 'caution',
+      'Choose a private machine and home for the model and its workers. This workspace is fixed until you delete the provider.',
+    ));
+    if (capabilities.workspace) {
+      elements.push(renderValue(capabilities.workspace));
+    } else {
+      workspace = workspaceField(id, undefined, { onChange: (value) => onChange({ workspace: value }) });
+      elements.push(workspace.element);
+    }
+  }
   const workspaces = [];
   if (requirements.workspaces === true) {
     const element = node('div', 'parameter-field');
@@ -590,6 +607,7 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
   }
   const sync = (capabilities) => {
     const chosen = bindings(capabilities);
+    workspace?.sync(chosen.workspace);
     for (const [guest, input] of mounts)
       input.value = Object.hasOwn(chosen.mounts, guest) ? chosen.mounts[guest] : '';
     for (const input of workspaces) input.checked = chosen.workspaces.includes(input.value);
@@ -598,6 +616,9 @@ function choiceFields(requirements = {}, capabilities, names, id, onChange) {
   return {
     elements,
     sync,
+    check() {
+      workspace?.read();
+    },
     focus(guest) {
       mounts.get(guest)?.focus();
       return mounts.has(guest);

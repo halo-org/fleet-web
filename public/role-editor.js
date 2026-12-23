@@ -139,6 +139,25 @@ export const settingsSchema = record(
   ['model'],
 );
 
+/** Only roles can supply an environment ID or use a resolver. */
+export function workspaceSchema(workspace, role) {
+  const { name, id, config } = settingsSchema.properties.workspace.properties;
+  const schema = workspace?.extensions?.['fleet.schema'];
+  const fields = schema?.type === 'object' ? { title: 'Configuration', ...schema } : config;
+  // Role parameters can supply required fields when the role is used.
+  if (role && fields !== config) delete fields.required;
+  return {
+    type: 'object',
+    properties: {
+      ...(!workspace && { name }),
+      ...(role && { id }),
+      config: fields,
+    },
+    required: [!workspace && 'name', fields.required?.length && 'config'].filter(Boolean),
+    additionalProperties: false,
+  };
+}
+
 /**
  * Settings read from the editor's fields, made fit to send. A parameter's target names a tool
  * only when it sets a tool, and a toolkit only when it sets a toolkit, whatever was typed in the
