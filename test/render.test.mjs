@@ -89,15 +89,18 @@ test('removing a draft keeps the upload needed to retry an uncertain send', asyn
   assert.deepEqual(cancelled, ['2']);
 });
 
-test('the conversation shows nothing for a detached tool call', () => {
-  const added = [];
-  const container = {
+function conversation() {
+  return {
     dataset: {},
     children: [],
     firstElementChild: null,
     replaceChildren() {},
-    insertBefore: (element) => added.push(element),
+    insertBefore(element) { this.children.push(element); },
   };
+}
+
+test('the conversation shows nothing for a detached tool call', () => {
+  const container = conversation();
   const detach = {
     cursor: '2',
     status: 'settled',
@@ -114,7 +117,7 @@ test('the conversation shows nothing for a detached tool call', () => {
     },
   };
   renderEvents(container, [detach], new Set(), { live: true });
-  assert.deepEqual(added, []);
+  assert.deepEqual(container.children, []);
 });
 
 const input = (cursor) => ({ cursor, payload: { type: 'input', content: [] } });
@@ -199,6 +202,26 @@ test('turns that did not complete with a shown reply keep their messages', () =>
   const unshown = [input('1'), image, reply('3', 'Done.'), turnEnd('4')];
   for (const events of [working, interrupted, blank, unshown])
     assert.ok(chatItems(events).every((item) => !item.fold));
+});
+
+test('chat shows the refusal message as plain text, not a reply', (context) => {
+  globalThis.document = {
+    createElement: () => ({ dataset: {}, children: [], append(child) { this.children.push(child); } }),
+  };
+  context.after(() => delete globalThis.document);
+  const container = conversation();
+  const refusal = turnEnd('2', 'refused');
+  refusal.payload.message = '<em>Request declined.</em>';
+  renderEvents(container, [refusal], new Set());
+  const [note] = container.children;
+  assert.equal(note.className, 'message refusal');
+  assert.deepEqual(note.children.map((child) => child.textContent), ['Request refused', refusal.payload.message]);
+});
+
+test('a refusal stays visible when earlier messages fold on the next turn', () => {
+  const events = [input('1'), reply('2', 'Checking.', true), turnEnd('3', 'refused')];
+  assert.deepEqual(cursors(chatItems(events)), ['1', '2', '3']);
+  assert.deepEqual(cursors(chatItems([...events, input('4')])), ['1', ['2'], '3', '4']);
 });
 
 test('an interrupted turn folds up to its marker once another turn begins', () => {

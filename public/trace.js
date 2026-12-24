@@ -265,7 +265,13 @@ export function traceRows(
         rows.push({
           ...base,
           reason: payload.reason,
-          summary: payload.reason === 'interrupted' ? 'Interrupted' : 'Turn completed',
+          summary:
+            payload.reason === 'refused'
+              ? 'Request refused'
+              : payload.reason === 'interrupted'
+                ? 'Interrupted'
+                : 'Turn completed',
+          text: payload.reason === 'refused' ? payload.message : '',
         });
         break;
       case 'compaction':

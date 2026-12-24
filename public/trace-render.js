@@ -26,7 +26,12 @@ const kinds = {
 };
 // A message from a background task, which Fleet records as input from a tool call.
 const task = ['Message from a background task', 'dot'];
-const kindOf = (row) => (row.from ? task : kinds[row.kind]);
+const kindOf = (row) => {
+  if (row.from) return task;
+  if (row.reason === 'refused') return ['Turn ended', 'close'];
+  if (row.reason === 'interrupted') return ['Turn ended', 'stop'];
+  return kinds[row.kind];
+};
 const excerptLength = 12_000;
 
 function setText(element, text) {
@@ -162,7 +167,7 @@ function sections(row) {
       text,
       copy: row.kind === 'input' ? !!text : !!row.text,
       note: row.kind !== 'input' && !row.text,
-      prose: ['input', 'text', 'reasoning'].includes(row.kind),
+      prose: ['input', 'text', 'reasoning', 'turn_end'].includes(row.kind),
       images: content.filter(isAttachment),
     },
   ];
@@ -409,7 +414,7 @@ function updateRow(element, row, agentId) {
   element.dataset.cursor = row.event?.cursor || row.detach?.cursor || row.result?.cursor || '';
   const [label, kindSymbol] = kindOf(row);
   const [status, statusSymbol] = statuses[element.dataset.status] || ['', kindSymbol];
-  const symbol = row.reason === 'interrupted' ? 'stop' : statusSymbol || kindSymbol;
+  const symbol = statusSymbol || kindSymbol;
   if (element.symbol.dataset.icon !== symbol) {
     element.symbol.dataset.icon = symbol;
     element.symbol.replaceChildren(icon(symbol));

@@ -31,6 +31,22 @@ const pending = (id, is_async = false) => ({ id, tool: 'read', status: 'pending'
 const end = (cursor, reason = 'completed') => event(cursor, { type: 'turn_end', reason });
 const preview = (input_cursor, output) => ({ status: 'streaming', input_cursor, output });
 
+test('a refused turn replaces the preview with a boundary and the provider message', () => {
+  const refusal = event('2', {
+    type: 'turn_end',
+    reason: 'refused',
+    message: 'Request declined.',
+    provenance: { provider_id: 'sandbox', model_id: 'scripted' },
+    usage: { input: 42, output: 0, cache_read: 0, cache_write: 0, context: 42 },
+  });
+  const rows = traceRows([refusal], [], preview('1', [text('Partial')]));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, 'turn_end');
+  assert.equal(rows[0].summary, 'Request refused');
+  assert.equal(rows[0].text, 'Request declined.');
+  assert.equal(rows[0].event, refusal);
+});
+
 test('splits model output in block order and attaches results to individual calls', () => {
   const a = result('4', 'a');
   const b = result('3', 'b', true, [text('Not found')]);

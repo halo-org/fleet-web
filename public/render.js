@@ -454,8 +454,8 @@ function turnItems(turn, shows, superseded) {
   const items = turn.flatMap((event) => messages(event, shows));
   const response = turn.findLast((event) => event.payload.type === 'model_response');
   let final = items.findLastIndex((item) => item.cursor === response?.cursor);
-  // An interrupted turn has no final reply. Once another turn has begun, it folds up to its marker.
-  if (end?.payload.reason === 'interrupted' && superseded) final = items.length - 1;
+  // A turn that ended early has no final reply. Once another turn begins, fold up to its marker.
+  if (superseded && ['interrupted', 'refused'].includes(end?.payload.reason)) final = items.length - 1;
   else if (end?.payload.reason !== 'completed' || final < 0 || !isUpdate(items[final])) return items;
   const folded = [];
   let run = [];
@@ -478,7 +478,7 @@ function turnItems(turn, shows, superseded) {
 /**
  * What chat shows for `events`, in order: messages, and folds of the agent's messages before
  * the final reply of a completed turn, its last run of text, or before the marker of an
- * interrupted turn once another turn has begun. Messages from the user and compaction markers
+ * interrupted or refused turn once another turn begins. User messages and compaction markers
  * stay out of folds. A fold is keyed by the cursor of the event after it. Events before `from`,
  * the start of the history loaded in pages, arrived alone and belong to no known turn. `shows`
  * says whether a run of text shows anything.
@@ -521,8 +521,14 @@ function renderEvent(event) {
       return null;
     case 'compaction':
       return node('div', 'turn-marker', 'Context compacted');
-    case 'turn_end':
-      return payload.reason === 'interrupted' ? node('div', 'turn-marker', 'Interrupted') : null;
+    case 'turn_end': {
+      if (payload.reason === 'interrupted') return node('div', 'turn-marker', 'Interrupted');
+      if (payload.reason !== 'refused') return null;
+      const element = node('div', 'message refusal');
+      element.append(node('div', 'message-label', 'Request refused'));
+      if (payload.message) element.append(node('div', 'message-body', payload.message));
+      return element;
+    }
     default:
       return null;
   }

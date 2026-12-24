@@ -1224,8 +1224,9 @@ h1 {
   color: var(--muted);
   font-size: 12px;
 }
-/* A message from a background task is a quiet note, not the person's bubble. */
-.message.task {
+/* Background tasks and refusals are quiet notes. */
+.message.task,
+.message.refusal {
   padding-left: 13px;
   border-left: 2px solid var(--line);
 }
@@ -1235,7 +1236,8 @@ h1 {
   margin: 0 -3px;
   color: var(--faint);
 }
-.message.task .message-body {
+.message.task .message-body,
+.message.refusal .message-body {
   color: var(--muted);
   white-space: pre-wrap;
   font-size: 14px;
@@ -1705,7 +1707,8 @@ summary.trace-line:active,
 .trace-row[data-status='pending'] .trace-symbol,
 .trace-row[data-status='stopping'] .trace-symbol,
 .trace-row[data-status='generating'] .trace-symbol,
-.trace-row[data-reason='interrupted'] > .trace-line {
+.trace-row[data-reason='interrupted'] > .trace-line,
+.trace-row[data-reason='refused'] .trace-symbol {
   color: var(--amber);
 }
 .trace-row[data-status='generating'] .trace-symbol,
