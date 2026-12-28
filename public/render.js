@@ -1,6 +1,6 @@
 import { enter, toggleOpen } from './motion.js';
 import { waitingStatus } from './stalled.js';
-import { messageCall } from './queue.js';
+import { fromTask, visibleMessages } from './queue.js';
 import { compare } from './state.js';
 import { attachmentKind, blobReference, blobUrl, isBlobId } from './uploads.js';
 import { Marked } from '/vendor/marked.js';
@@ -356,21 +356,10 @@ export function contentAttachments(content = []) {
   return [...files.values()];
 }
 
-/**
- * A message the agent received: the person's own, or one from a background task, which reads
- * as a quiet note rather than as something they wrote.
- */
-function inputMessage(content = [], origin) {
+function inputMessage(content = []) {
   const text = contentText(content.filter((block) => !isAttachment(block)));
-  const task = messageCall(origin) !== null;
-  const element = node('article', `message ${task ? 'task' : 'user'}`);
-  element.setAttribute('aria-label', task ? 'Message from a background task' : 'Your message');
-  if (task) {
-    const label = node('div', 'message-label');
-    label.setAttribute('aria-hidden', 'true');
-    label.append(icon('dot'), 'Background task');
-    element.append(label);
-  }
+  const element = node('article', 'message user');
+  element.setAttribute('aria-label', 'Your message');
   if (text) element.append(node('div', 'message-body', text));
   element.append(...contentAttachments(content));
   return element;
@@ -435,6 +424,7 @@ const hasRunText = (run) => !!runText(run).trim();
  * response, keyed by its index.
  */
 function messages(event, shows) {
+  if (event.payload.type === 'input' && fromTask(event.payload.origin)) return [];
   if (event.payload.type !== 'model_response') return [event];
   const runs = textRuns(event.payload.output);
   const shown = runs.flatMap((run, index) => (shows(run) ? [index] : []));
@@ -504,7 +494,7 @@ function renderEvent(event) {
   const payload = event.payload;
   switch (payload.type) {
     case 'input':
-      return inputMessage(payload.content, payload.origin);
+      return inputMessage(payload.content);
     case 'model_response':
       return assistantMessage(payload.output);
     case 'tool_result': {
@@ -784,7 +774,8 @@ function tracePending(text, task) {
  * Steering messages read as sent; they join the turn at its next step. Keyed by ID so existing
  * messages, their images and any selection stay put as others come and go.
  */
-export function renderPending(container, messages, trace, live = false) {
+export function renderPending(container, pending, trace, live = false) {
+  const messages = visibleMessages(pending, trace);
   // Remove consumed messages first, so the ones that remain are not moved.
   const ids = new Set(messages.map((message) => message.id));
   for (const element of [...container.children]) if (!ids.has(element.dataset.id)) element.remove();
@@ -793,14 +784,14 @@ export function renderPending(container, messages, trace, live = false) {
   const added = [];
   let position = container.firstElementChild;
   for (const message of messages) {
-    const task = messageCall(message.origin) !== null;
+    const task = fromTask(message.origin);
     const signature = `${trace}:${task}:${JSON.stringify(message.content)}`;
     let element = old.get(message.id);
     if (element?.signature !== signature) {
       if (live && !element) added.push(message.id);
       element = trace
         ? tracePending(contentText(message.content), task)
-        : inputMessage(message.content, message.origin);
+        : inputMessage(message.content);
       element.signature = signature;
       element.dataset.id = message.id;
     }

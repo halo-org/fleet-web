@@ -1224,19 +1224,10 @@ h1 {
   color: var(--muted);
   font-size: 12px;
 }
-/* Background tasks and refusals are quiet notes. */
-.message.task,
 .message.refusal {
   padding-left: 13px;
   border-left: 2px solid var(--line);
 }
-.message.task .message-label svg {
-  width: 14px;
-  height: 14px;
-  margin: 0 -3px;
-  color: var(--faint);
-}
-.message.task .message-body,
 .message.refusal .message-body {
   color: var(--muted);
   white-space: pre-wrap;

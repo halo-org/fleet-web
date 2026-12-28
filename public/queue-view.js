@@ -1,5 +1,5 @@
 import { attachmentKind } from './uploads.js';
-import { editedContent, messageCall, messageText, moveBefore } from './queue.js';
+import { editedContent, fromTask, messageText, moveBefore, visibleMessages } from './queue.js';
 import { focusQuietly, icon, node } from './render.js';
 
 const coarse = matchMedia('(pointer: coarse)');
@@ -44,6 +44,7 @@ const focusHere = (list) =>
  * message is no longer pending.
  */
 export class QueueView {
+  queued = [];
   messages = [];
   editable = false;
   // The message whose line is open, and the message being edited with its field and state.
@@ -67,16 +68,23 @@ export class QueueView {
     this.render([], false);
   }
 
-  /** Draws `messages`, keyed by ID so rows, focus and an edit in progress stay put. */
-  render(messages, editable) {
-    this.messages = messages;
+  /** Keep the full queue for moves and edits, even while chat hides some of it. */
+  render(queued, editable, trace) {
+    this.queued = queued;
+    this.messages = visibleMessages(queued, trace);
     this.editable = editable;
+    this.draw();
+  }
+
+  /** Draws the visible messages, keyed by ID so rows, focus and an edit in progress stay put. */
+  draw() {
+    const { messages } = this;
     // A drag in progress keeps its rows. They take the latest messages when it ends.
     if (this.drag) return;
-    const ids = new Set(messages.map((message) => message.id));
+    const ids = new Set(this.queued.map((message) => message.id));
     if (!ids.has(this.open)) this.open = null;
     // A message that started its turn or was withdrawn takes its edit with it.
-    if (!ids.has(this.editing?.id) || !editable) this.editing = null;
+    if (!ids.has(this.editing?.id) || !this.editable) this.editing = null;
     const active = this.list.contains(document.activeElement) ? document.activeElement : null;
     const ring = active?.matches(':focus-visible');
     const rows = [...this.list.children];
@@ -84,7 +92,7 @@ export class QueueView {
     let position = this.list.firstElementChild;
     for (const message of messages) {
       let row = old.get(message.id);
-      if (!row) row = this.createRow(message.id);
+      if (!row) row = this.editing?.id === message.id ? this.editing.row : this.createRow(message.id);
       this.updateRow(row, message);
       old.delete(message.id);
       if (row !== position) this.list.insertBefore(row, position);
@@ -156,7 +164,7 @@ export class QueueView {
     row.summary.onclick = () => {
       if (this.message(id)?.removing) return;
       this.open = this.open === id ? null : id;
-      this.render(this.messages, this.editable);
+      this.draw();
     };
     row.summary.addEventListener('keydown', (event) => {
       const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
@@ -168,7 +176,7 @@ export class QueueView {
       if (event.key !== 'Escape' || this.open !== id || this.editing?.id === id) return;
       event.preventDefault();
       this.open = null;
-      this.render(this.messages, this.editable);
+      this.draw();
       row.summary.focus({ preventScroll: true });
     });
     row.handle.addEventListener('pointerdown', (event) => this.startDrag(event, row));
@@ -177,7 +185,7 @@ export class QueueView {
 
   updateRow(row, message) {
     const { text, extras } = summary(message.content);
-    const task = messageCall(message.origin) !== null;
+    const task = fromTask(message.origin);
     const open = this.open === message.id;
     const editing = this.editing?.id === message.id;
     row.classList.toggle('from-task', task);
@@ -255,6 +263,7 @@ export class QueueView {
   editor(row) {
     const id = row.dataset.id;
     const edit = this.editing;
+    edit.row = row;
     const form = node('form', 'queued-edit');
     form.append(edit.input);
     edit.error = node('p', 'queued-error');
@@ -273,7 +282,7 @@ export class QueueView {
     edit.input.addEventListener('input', () => {
       edit.uncertain = false;
       edit.message = '';
-      this.render(this.messages, this.editable);
+      this.draw();
     });
     edit.input.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
@@ -300,14 +309,19 @@ export class QueueView {
 
   startEdit(id, pointer) {
     const message = this.message(id);
-    if (!message || this.editing?.saving) return;
+    const edit = this.editing;
+    if (edit && (!edit.input.isConnected || edit.uncertain)) {
+      this.actions.showEdit('Finish editing the other queued message first.');
+      return;
+    }
+    if (!message || edit?.saving) return;
     const input = node('textarea', 'queued-input');
     input.value = messageText(message.content);
     input.rows = 1;
     input.maxLength = 200_000;
     input.setAttribute('aria-label', 'Queued message');
     this.editing = { id, input, initial: input.value, pointer };
-    this.render(this.messages, this.editable);
+    this.draw();
     input.focus({ preventScroll: true });
     input.setSelectionRange(input.value.length, input.value.length);
   }
@@ -323,7 +337,7 @@ export class QueueView {
     const focus = focusHere(this.list);
     this.editing = null;
     this.open = id;
-    this.render(this.messages, this.editable);
+    this.draw();
     const summary = [...this.list.children].find((row) => row.dataset.id === id)?.summary;
     if (!summary || !focus) return;
     if (edit.pointer) focusQuietly(summary);
@@ -344,7 +358,7 @@ export class QueueView {
     if (!content.length) return;
     edit.saving = true;
     edit.message = '';
-    this.render(this.messages, this.editable);
+    this.draw();
     try {
       await (retry ? this.actions.retry(id) : this.actions.edit(id, content));
       // Whether it was saved or its turn has started, the conversation shows the message.
@@ -355,7 +369,7 @@ export class QueueView {
       edit.message = this.actions.describe(error, 'edit');
     } finally {
       edit.saving = false;
-      if (this.editing === edit) this.render(this.messages, this.editable);
+      if (this.editing === edit) this.draw();
     }
   }
 
@@ -365,7 +379,7 @@ export class QueueView {
     const to = index + by;
     if (index < 0 || to < 0 || to >= this.messages.length) return;
     this.moved = id;
-    this.actions.move(id, moveBefore(this.messages, id, to));
+    this.actions.move(id, moveBefore(this.queued, id, to, this.messages));
   }
 
   startDrag(event, row) {
@@ -376,6 +390,7 @@ export class QueueView {
     handle.setPointerCapture(event.pointerId);
     const done = new AbortController();
     this.drag = {
+      messages: this.messages,
       row,
       rows,
       index: rows.indexOf(row),
@@ -445,17 +460,15 @@ export class QueueView {
     this.cancelDrag();
     const { row, rows, index, target } = drag;
     if (!drop || target === index || !row.isConnected) {
-      this.render(this.messages, this.editable);
+      this.draw();
       return;
     }
     // The row stays where it was dropped while Fleet moves it.
     const id = row.dataset.id;
-    const before = moveBefore(
-      rows.map((other) => ({ id: other.dataset.id })),
-      id,
-      target,
-    );
-    this.list.insertBefore(row, rows.find((other) => other.dataset.id === before) ?? null);
+    const before = moveBefore(this.queued, id, target, drag.messages);
+    if (before === undefined || before === id) return this.draw();
+    const next = rows.filter((other) => other !== row)[target];
+    this.list.insertBefore(row, next ?? null);
     this.actions.move(id, before);
   }
 

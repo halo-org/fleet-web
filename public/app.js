@@ -150,6 +150,7 @@ const queueView = new QueueView($('queued-messages'), {
   remove: (id) => changeQueue(focused.id, 'remove', id, (queue) => queue.remove(id)),
   move: (id, before) => changeQueue(focused.id, 'move', id, (queue) => queue.move(id, before)),
   describe: queueError,
+  showEdit: queueEditNotice,
   leave: () => $('composer').focus({ preventScroll: true }),
 });
 const delivery = enableDeliveryChoice({
@@ -767,6 +768,7 @@ function placed() {
  * scrolling returns to exactly where that view was.
  */
 function toggleTrace() {
+  queueView.cancelDrag();
   pauseMedia($('conversation'));
   const view = focused;
   if (view?.positioned) {
@@ -1009,6 +1011,20 @@ function showCall(event) {
   scheduleRender();
 }
 
+/** The empty state follows what's visible, including when a history page contains only tools. */
+function renderEmpty() {
+  $('conversation-empty').hidden =
+    !$('older-events').hidden ||
+    !!$('events').childElementCount ||
+    !!$('preview').childElementCount ||
+    !!$('pending-messages').childElementCount ||
+    !$('queued-messages').hidden ||
+    !$('working-indicator').hidden ||
+    !$('background').hidden ||
+    !$('background-hint').hidden ||
+    !$('stall-notice').hidden;
+}
+
 function scheduleRender(updateEvents = true) {
   eventsChanged ||= updateEvents;
   if (frame) return;
@@ -1021,7 +1037,6 @@ function scheduleRender(updateEvents = true) {
     // Folds settle once everything else has changed, from where their messages were.
     const formed = (trace || eventsChanged) && renderHistory(focused);
     eventsChanged = false;
-    const events = focused.events || [];
     renderPreview($('preview'), trace ? null : log.preview);
     const pending = log.pendingMessages();
     renderPending(
@@ -1031,7 +1046,7 @@ function scheduleRender(updateEvents = true) {
       focused.positioned,
     );
     const queued = pending.filter((message) => message.mode === 'queue');
-    queueView.render(queues.get(focused.id)?.apply(queued) ?? queued, !isSubagent());
+    queueView.render(queues.get(focused.id)?.apply(queued) ?? queued, !isSubagent(), trace);
     // Async calls can outlive the turn, so they do not keep its spinner.
     const tools = log.tools.values().filter((tool) => !tool.is_async);
     const compacting = log.preview?.status === 'compacting';
@@ -1077,13 +1092,7 @@ function scheduleRender(updateEvents = true) {
     const background = renderBackgroundCalls(focused);
     // Chat only hints that work continues after the turn, without saying what it is.
     $('background-hint').hidden = trace || !!working || !background.length;
-    $('conversation-empty').hidden =
-      !focused.ready ||
-      !!events.length ||
-      !!pending.length ||
-      !!working ||
-      !!background.length ||
-      !!stall.notice;
+    renderEmpty();
     if (formed) settleFolds(formed);
     renderHeader();
     if (!focused.positioned) {
@@ -1567,6 +1576,7 @@ async function loadOlder() {
     if (!renderBackgroundCalls(view).length) $('background-hint').hidden = true;
     view.hasOlder = page.data.length === 100;
     $('older-events').hidden = !view.hasOlder;
+    renderEmpty();
     if (!restoreTraceAnchor(anchor)) scrollArea.scrollTop = top + scrollArea.scrollHeight - height;
   } catch (error) {
     if (!view.controller.signal.aborted)
@@ -2157,6 +2167,21 @@ function queueOf(agent) {
   return queues.get(agent);
 }
 
+/** Return to an unfinished edit, including one left in Trace. */
+function queueEditNotice(message) {
+  const edit = queueView.editing;
+  const run = () => {
+    if (queueView.editing !== edit) return;
+    if (!trace && !edit.input.isConnected) toggleTrace();
+    requestAnimationFrame(() => {
+      if (queueView.editing !== edit) return;
+      queueView.reveal(edit.row);
+      edit.input.focus({ preventScroll: true });
+    });
+  };
+  toast(message, { label: 'Show edit', run }, focused.id);
+}
+
 /** Forgets an agent's changes to its queued messages once none is left. */
 function retireQueue(agent) {
   if (focused?.id !== agent && !queues.get(agent)?.changes.length) queues.delete(agent);
@@ -2173,7 +2198,10 @@ function changeQueue(agent, kind, id, change) {
   });
   scheduleRender(false);
   result.catch((error) => {
-    if (kind === 'edit' && focused?.id === agent && queueView.editing?.id === id) return;
+    if (kind === 'edit' && focused?.id === agent && queueView.editing?.id === id) {
+      if (!queueView.editing.input.isConnected) queueEditNotice(queueError(error, kind));
+      return;
+    }
     const failed = queue.failed(kind, id);
     const retry = () => {
       if (queue.failed(kind, id) === failed) changeQueue(agent, kind, id, () => queue.send(failed));

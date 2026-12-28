@@ -8,6 +8,7 @@ import {
   messageText,
   moveBefore,
   unsupported,
+  visibleMessages,
 } from '../public/queue.js';
 
 const text = (text) => ({ type: 'text', text });
@@ -111,6 +112,35 @@ test('a message moved to a place goes before the message that follows it there',
   assert.equal(moveBefore(messages, '1', 1), '3');
   assert.equal(moveBefore(messages, '1', 2), null);
   assert.equal(moveBefore(messages, '2', 1), '3');
+});
+
+test('chat moves across visible rows in the full queue, leaving trailing tasks in place', async (context) => {
+  const task = (id) => ({ ...queued(id, id), origin: { type: 'tool_call', call_id: 'a' } });
+  const log = conversation(
+    task('1'), queued('2', '2'), task('3'), { ...queued('4', '4'), origin: undefined }, task('5'),
+  );
+  const changes = changesFor(log);
+  const queue = shown(log, changes);
+  const chat = visibleMessages(queue, false);
+  assert.deepEqual(ids(chat), ['2', '4']);
+  assert.deepEqual(visibleMessages([task('1')], false), []);
+  assert.equal(moveBefore(queue, '4', 0, chat), '2');
+
+  const requests = fleet(context);
+  const move = changes.move('2', moveBefore(queue, '2', 1, chat));
+  assert.deepEqual(ids(visibleMessages(shown(log, changes), false)), ['4', '2']);
+  assert.deepEqual(ids(visibleMessages(shown(log, changes), true)), ['1', '3', '4', '2', '5']);
+  await move;
+  assert.deepEqual(requests[0].body, { before: '5' });
+});
+
+test('a drop stops before a task that arrived during the drag', () => {
+  const rows = [queued('1', '1'), queued('2', '2')];
+  const task = { ...queued('3', '3'), origin: { type: 'tool_call', call_id: 'a' } };
+  const latest = [rows[0], { ...rows[1] }, task];
+  assert.equal(moveBefore(latest, '1', 1, rows), '3');
+  assert.equal(moveBefore([rows[0], task], '1', 1, rows), undefined);
+  assert.equal(moveBefore([rows[1], task], '1', 1, rows), undefined);
 });
 
 test('a move shows at once, until a read shows what Fleet made of it', async (context) => {

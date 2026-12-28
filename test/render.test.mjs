@@ -17,7 +17,8 @@ register(
   `)}`,
 );
 globalThis.matchMedia = () => ({ matches: false });
-const { chatItems, contentAttachments, markdown, renderEvents } = await import('../public/render.js');
+const { chatItems, contentAttachments, markdown, renderEvents, renderPending } =
+  await import('../public/render.js');
 
 function mockDocument(context) {
   globalThis.document = { createElement: () => ({ querySelectorAll: () => [], append() {} }) };
@@ -177,14 +178,25 @@ test('each run of text in a response is a message, and the last of a turn stays'
   assert.deepEqual(chatItems([input('1'), empty, turnEnd('3')]).at(-2), reply);
 });
 
-test('a message from a background task starts a turn and stays out of folds', () => {
+test('tool inputs neither split a fold nor hide replies', () => {
   const task = (cursor) => ({
     cursor,
     payload: { type: 'input', content: [], origin: { type: 'tool_call', call_id: 'a' } },
   });
-  const events = [task('1'), reply('2', 'Looking.', true), result('3'), reply('4', 'Fixed.')];
-  const items = chatItems([...events, turnEnd('5'), task('6')]);
-  assert.deepEqual(cursors(items), ['1', ['2', '3'], '4', '5', '6']);
+  const events = [task('1'), reply('2', 'Looking.', true), task('3'), reply('4', 'Fixed.')];
+  const items = chatItems([...events, turnEnd('5'), task('6')], '2');
+  assert.deepEqual(cursors(items), [['2'], '4', '5']);
+});
+
+test('tool steering messages leave no pending bubble in chat', () => {
+  const container = conversation();
+  const task = {
+    id: '1',
+    origin: { type: 'tool_call', call_id: 'a' },
+    content: [{ type: 'image', blob_id: '42' }],
+  };
+  renderPending(container, [task], false);
+  assert.deepEqual(container.children, []);
 });
 
 test('events before the loaded history belong to no turn', () => {

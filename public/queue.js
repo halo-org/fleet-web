@@ -1,8 +1,16 @@
 import { prepareWrite, request, write } from './api.js';
 
+/** Whether one of the agent's own tool calls sent the message. Older Fleets omit the origin. */
+export const fromTask = (origin) => origin?.type === 'tool_call';
+
+/** Only Trace shows messages from the agent's own tool calls. */
+export function visibleMessages(messages, trace) {
+  return trace ? messages : messages.filter((message) => !fromTask(message.origin));
+}
+
 /** The call that sent a message, or null for a message from a client or from an older Fleet. */
 export function messageCall(origin) {
-  return origin?.type === 'tool_call' ? origin.call_id : null;
+  return fromTask(origin) ? origin.call_id : null;
 }
 
 /** A queued message's text, as it is edited. */
@@ -22,11 +30,16 @@ export function editedContent(content, text) {
 }
 
 /**
- * The message that message `id` goes before to be at index `to` of `messages`, or null for the
- * end. A move names the message it goes before.
+ * Resolve the last visible row crossed against the current queue. Moving down stops before
+ * any hidden messages that follow it. Return null for the end, or undefined if either row
+ * disappeared during a drag.
  */
-export function moveBefore(messages, id, to) {
-  return messages.filter((message) => message.id !== id)[to]?.id ?? null;
+export function moveBefore(messages, id, to, visible = messages) {
+  const crossed = visible[to].id;
+  const target = messages.findIndex((message) => message.id === crossed);
+  if (target < 0 || !messages.some((message) => message.id === id)) return undefined;
+  const down = visible.findIndex((message) => message.id === id) <= to;
+  return messages[down ? target + 1 : target]?.id ?? null;
 }
 
 /** Whether Fleet lacks the requests that change pending messages. */
