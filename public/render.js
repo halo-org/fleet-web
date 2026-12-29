@@ -439,11 +439,9 @@ function messages(event, shows) {
 /** Events that begin a turn, unlike the result of a call that outlived the turn before. */
 const begins = (event) => ['input', 'model_response', 'compaction'].includes(event.payload.type);
 
-function turnItems(turn, shows, superseded) {
-  const end = turn.at(-1);
-  const items = turn.flatMap((event) => messages(event, shows));
-  const response = turn.findLast((event) => event.payload.type === 'model_response');
-  let final = items.findLastIndex((item) => item.cursor === response?.cursor);
+function turnItems(items, response, superseded) {
+  const end = items.at(-1);
+  let final = items.findLastIndex((item) => item.cursor === response);
   // A turn that ended early has no final reply. Once another turn begins, fold up to its marker.
   if (superseded && ['interrupted', 'refused'].includes(end?.payload.reason)) final = items.length - 1;
   else if (end?.payload.reason !== 'completed' || final < 0 || !isUpdate(items[final])) return items;
@@ -468,26 +466,35 @@ function turnItems(turn, shows, superseded) {
 /**
  * What chat shows for `events`, in order: messages, and folds of the agent's messages before
  * the final reply of a completed turn, its last run of text, or before the marker of an
- * interrupted or refused turn once another turn begins. User messages and compaction markers
- * stay out of folds. A fold is keyed by the cursor of the event after it. Events before `from`,
- * the start of the history loaded in pages, arrived alone and belong to no known turn. `shows`
- * says whether a run of text shows anything.
+ * interrupted or refused turn once another turn begins. A tool-requested end carries messages
+ * forward but not a candidate final reply. User messages and compaction markers stay out of folds.
+ * A fold is keyed by the cursor of the event after it. Events before `from`, the start of the
+ * history loaded in pages, arrived alone and belong to no known turn. `shows` says whether a
+ * run of text shows anything.
  */
 export function chatItems(events, from = '0', shows = hasRunText) {
   const items = [];
   let turn = [];
+  let response = null;
   const last = events.findLastIndex(begins);
   events.forEach((event, index) => {
+    const { type, reason } = event.payload;
+    if (type === 'turn_end' && reason === 'tool_requested') {
+      response = null;
+      return;
+    }
     if (compare(event.cursor, from) < 0) {
       items.push(...messages(event, shows));
       return;
     }
-    turn.push(event);
-    if (event.payload.type !== 'turn_end') return;
-    items.push(...turnItems(turn, shows, last > index));
+    turn.push(...messages(event, shows));
+    if (type === 'model_response') response = event.cursor;
+    if (type !== 'turn_end') return;
+    items.push(...turnItems(turn, response, last > index));
+    response = null;
     turn = [];
   });
-  return [...items, ...turn.flatMap((event) => messages(event, shows))];
+  return [...items, ...turn];
 }
 
 function renderEvent(event) {
@@ -572,7 +579,8 @@ const showing = new Map();
 function shows(run) {
   const text = runText(run);
   if (!text.trim()) return false;
-  if (!/[!<]/.test(text)) return true;
+  // Images, HTML and link definitions can leave no visible content.
+  if (!/[!<]|\]:/.test(text)) return true;
   if (!showing.has(text)) {
     if (showing.size >= 500) showing.delete(showing.keys().next().value);
     const rendered = markdown(text);
@@ -644,6 +652,7 @@ export function renderEvents(
   const elements = [];
   const folds = [];
   const formed = [];
+  let focusSummary;
   for (const item of chatItems(events, from, shows)) {
     if (!item.fold) {
       const element = shown(item);
@@ -668,6 +677,8 @@ export function renderEvents(
       fold.dataset.fold = item.fold;
       fold.open = expanded.has(item.fold);
       if (onScreen.length) {
+        if (!fold.open && onScreen.some((message) => message.contains(document.activeElement)))
+          focusSummary = fold.firstElementChild;
         // What showed after the last message in progress keeps its place below the fold.
         const next = !onScreen.at(-1).dataset.key && onScreen.at(-1).nextElementSibling;
         formed.push({
@@ -696,7 +707,8 @@ export function renderEvents(
   const added = live && old.size ? elements.slice(elements.findLastIndex(known) + 1) : [];
   arrange(container, elements);
   for (const element of added) if (!element.known) enter(element);
-  if (focusKey) {
+  if (focusSummary) focusSummary.focus({ preventScroll: true });
+  else if (focusKey) {
     const message = container.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
     const fold = message?.closest('.turn-fold:not([open])');
     const control = fold

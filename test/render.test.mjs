@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { Conversation } from '../public/state.js';
 
 // Test the Markdown renderer's output before the browser sanitizes it.
 const vendors = {
@@ -21,7 +22,17 @@ const { chatItems, contentAttachments, markdown, renderEvents, renderPending } =
   await import('../public/render.js');
 
 function mockDocument(context) {
-  globalThis.document = { createElement: () => ({ querySelectorAll: () => [], append() {} }) };
+  globalThis.document = {
+    createElement: () => ({
+      dataset: {},
+      textContent: '',
+      querySelectorAll: () => [],
+      querySelector() {},
+      append() {},
+      setAttribute() {},
+      addEventListener() {},
+    }),
+  };
   context.after(() => delete globalThis.document);
 }
 
@@ -132,10 +143,11 @@ const reply = (cursor, text, tool = false) => ({
     ],
   },
 });
-const result = (cursor) => ({
+const result = (cursor, call_id = 'a', content = []) => ({
   cursor,
-  payload: { type: 'tool_result', call_id: 'a', output: { is_error: false, content: [] } },
+  payload: { type: 'tool_result', call_id, output: { is_error: false, content } },
 });
+const media = (cursor, call) => result(cursor, call, [{ type: 'image', blob_id: cursor }]);
 const turnEnd = (cursor, reason = 'completed') => ({
   cursor,
   payload: { type: 'turn_end', reason },
@@ -178,14 +190,91 @@ test('each run of text in a response is a message, and the last of a turn stays'
   assert.deepEqual(chatItems([input('1'), empty, turnEnd('3')]).at(-2), reply);
 });
 
+const task = (cursor) => ({
+  cursor,
+  payload: { type: 'input', content: [], origin: { type: 'tool_call', call_id: 'a' } },
+});
+
 test('tool inputs neither split a fold nor hide replies', () => {
-  const task = (cursor) => ({
-    cursor,
-    payload: { type: 'input', content: [], origin: { type: 'tool_call', call_id: 'a' } },
-  });
   const events = [task('1'), reply('2', 'Looking.', true), task('3'), reply('4', 'Fixed.')];
   const items = chatItems([...events, turnEnd('5'), task('6')], '2');
   assert.deepEqual(cursors(items), [['2'], '4', '5']);
+});
+
+test('updates stay through yields and streaming then fold together before the final reply', () => {
+  const log = new Conversation();
+  const chat = () => cursors(chatItems(log.orderedEvents()));
+  log.eventPage([reply('1', 'Watching.', true), media('2', '1')], '1');
+  assert.deepEqual(chat(), ['1', '2']);
+  log.update({ events: [turnEnd('3', 'tool_requested')] }, '2');
+  assert.deepEqual(chat(), ['1', '2']);
+
+  const events = [
+    task('4'),
+    reply('5', 'Checking.', true),
+    result('6', '5'),
+    turnEnd('7', 'tool_requested'),
+    task('8'),
+  ];
+  log.update({ events }, '3');
+  const preview = { status: 'streaming', input_cursor: '8', output: [{ type: 'text', text: 'All' }] };
+  log.previewEvent({ type: 'preview', data: JSON.stringify(preview) });
+  assert.deepEqual(log.preview, preview);
+  assert.deepEqual(chat(), ['1', '2', '5', '6']);
+  log.update({ events: [reply('9', 'All clear.')] }, '4');
+  assert.equal(log.preview, null);
+  assert.deepEqual(chat(), ['1', '2', '5', '6', '9']);
+  log.update({ events: [turnEnd('10')] }, '5');
+  assert.deepEqual(chat(), [['1', '2', '5', '6'], '9', '10']);
+});
+
+test('user messages and compactions split folds across yields', () => {
+  const events = [
+    reply('1', 'Watching.', true),
+    media('2', '1'),
+    turnEnd('3', 'tool_requested'),
+    input('4'),
+    reply('5', 'Checking.'),
+    { cursor: '6', payload: { type: 'compaction' } },
+    reply('7', 'Done.'),
+    turnEnd('8'),
+  ];
+  assert.deepEqual(cursors(chatItems(events)), [['1', '2'], '4', ['5'], '6', '7', '8']);
+});
+
+test('a textless completion cannot use a yielded response as its final reply', () => {
+  const events = [
+    reply('1', 'Starting.'),
+    reply('2', 'Waiting.', true),
+    turnEnd('3', 'tool_requested'),
+  ];
+  for (const next of [task('4'), reply('4', '')])
+    assert.deepEqual(cursors(chatItems([...events, next, turnEnd('5')])), ['1', '2', '5']);
+});
+
+test('a Markdown link definition alone cannot fold yielded updates', (context) => {
+  mockDocument(context);
+  const container = conversation();
+  renderEvents(container, [
+    reply('1', 'Watching.', true),
+    turnEnd('2', 'tool_requested'),
+    task('3'),
+    reply('4', '[ref]: https://example.org'),
+    turnEnd('5'),
+  ], new Set());
+  assert.deepEqual(container.children.map((item) => item.dataset.key), ['1']);
+});
+
+test('paging back extends a fold across a yield without losing earlier tool media', () => {
+  const page = [media('5', 'export'), media('6', '3'), turnEnd('7', 'tool_requested')];
+  assert.deepEqual(cursors(chatItems(page, '5')), ['5', '6']);
+  const older = [reply('1', 'Earlier.'), turnEnd('2'), reply('3', 'Checking.', true)];
+  const events = [...older, ...page, reply('8', 'Done.'), turnEnd('9')];
+  const partial = chatItems(events.slice(2), '5');
+  assert.deepEqual(cursors(partial), ['3', ['5', '6'], '8', '9']);
+  const full = chatItems(events);
+  assert.deepEqual(cursors(full), ['1', '2', ['3', '5', '6'], '8', '9']);
+  assert.equal(full[2].fold, partial[1].fold);
 });
 
 test('tool steering messages leave no pending bubble in chat', () => {

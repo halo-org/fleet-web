@@ -31,6 +31,19 @@ export function toolLabel(call) {
   return call.toolkit ? `${call.toolkit} · ${call.tool}` : call.tool;
 }
 
+function turnSummary(reason) {
+  switch (reason) {
+    case 'refused':
+      return 'Request refused';
+    case 'interrupted':
+      return 'Interrupted';
+    case 'tool_requested':
+      return 'Ended at tool’s request';
+    default:
+      return 'Turn completed';
+  }
+}
+
 function contentText(content = []) {
   return content
     .map((block) => (block.type === 'text' ? block.text : `[${block.type}]`))
@@ -265,12 +278,7 @@ export function traceRows(
         rows.push({
           ...base,
           reason: payload.reason,
-          summary:
-            payload.reason === 'refused'
-              ? 'Request refused'
-              : payload.reason === 'interrupted'
-                ? 'Interrupted'
-                : 'Turn completed',
+          summary: turnSummary(payload.reason),
           text: payload.reason === 'refused' ? payload.message : '',
         });
         break;

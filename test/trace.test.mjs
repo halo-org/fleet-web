@@ -31,6 +31,19 @@ const pending = (id, is_async = false) => ({ id, tool: 'read', status: 'pending'
 const end = (cursor, reason = 'completed') => event(cursor, { type: 'turn_end', reason });
 const preview = (input_cursor, output) => ({ status: 'streaming', input_cursor, output });
 
+test('a silent turn keeps the response and tool result and names the reason in Trace', () => {
+  const model = response('1', [text('Checking.'), call('a')]);
+  const media = result('2', 'a', false, [{ type: 'image', blob_id: '42' }]);
+  const boundary = end('3', 'tool_requested');
+  const rows = traceRows([model, media, boundary], [], preview('1', [text('Partial')]));
+
+  assert.deepEqual(rows.map((row) => row.kind), ['text', 'tool', 'turn_end']);
+  assert.equal(rows[0].text, 'Checking.');
+  assert.equal(rows[1].result, media);
+  assert.equal(rows[2].summary, 'Ended at tool’s request');
+  assert.equal(rows[2].event, boundary);
+});
+
 test('a refused turn replaces the preview with a boundary and the provider message', () => {
   const refusal = event('2', {
     type: 'turn_end',
