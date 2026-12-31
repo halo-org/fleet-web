@@ -1,8 +1,6 @@
-import { attachmentKind } from './uploads.js';
-import { editedContent, fromTask, messageText, moveBefore, visibleMessages } from './queue.js';
-import { focusQuietly, icon, node } from './render.js';
-
-const coarse = matchMedia('(pointer: coarse)');
+import { attachmentKind, blobUrl } from './uploads.js';
+import { canStashMessage, fromTask, messageText, moveBefore, visibleMessages } from './queue.js';
+import { contentAttachments, focusQuietly, icon, isAttachment, node } from './render.js';
 
 function summary(content) {
   const text = content
@@ -31,25 +29,27 @@ function button(className, label, iconName) {
   return element;
 }
 
-/** Whether focus is the queue's to move: in it, or nowhere. */
-const focusHere = (list) =>
-  list.contains(document.activeElement) || document.activeElement === document.body;
+function thumbnails(content) {
+  const files = content.filter(isAttachment);
+  const previews = files.slice(0, 3).map((file) => {
+    const kind = attachmentKind(file);
+    if (kind !== 'image') return icon(kind);
+    const image = node('img');
+    image.alt = '';
+    image.loading = 'lazy';
+    image.src = blobUrl(file.blob_id);
+    return image;
+  });
+  if (files.length > previews.length) previews.push(`+${files.length - previews.length}`);
+  return previews;
+}
 
-/**
- * The queued messages above the composer, one line each, in the order they will be sent. A line
- * opens to its whole text, with Edit, Remove, Move up and Move down where the messages can be
- * changed. Its handle drags it to another place, and Alt with an arrow key moves it from the
- * keyboard. Messages from background tasks are marked with a dot in place of the clock.
- * `actions` makes the changes. An edit's promise says whether Fleet made it, or false when the
- * message is no longer pending.
- */
+/** The queue above the composer and the stash sheet share rows. Only the queue has moves. */
 export class QueueView {
   queued = [];
   messages = [];
   editable = false;
-  // The message whose line is open, and the message being edited with its field and state.
   open = null;
-  editing = null;
   drag = null;
   // A message moved from the keyboard, which stays in view.
   moved = null;
@@ -57,42 +57,42 @@ export class QueueView {
   constructor(list, actions) {
     this.list = list;
     this.actions = actions;
+    this.stash = !actions.move;
   }
 
   /** Closes what was open, for another conversation. */
   reset() {
     this.cancelDrag();
     this.open = null;
-    this.editing = null;
     this.list.replaceChildren();
     this.render([], false);
   }
 
   /** Keep the full queue for moves and edits, even while chat hides some of it. */
-  render(queued, editable, trace) {
+  render(queued, editable, { trace, working, canStash, editing } = {}) {
+    this.working = working;
+    this.canStash = canStash;
+    this.editing = editing;
     this.queued = queued;
     this.messages = visibleMessages(queued, trace);
     this.editable = editable;
     this.draw();
   }
 
-  /** Draws the visible messages, keyed by ID so rows, focus and an edit in progress stay put. */
+  /** Draws the visible messages, keyed by ID so rows, focus and players stay put. */
   draw() {
     const { messages } = this;
     // A drag in progress keeps its rows. They take the latest messages when it ends.
     if (this.drag) return;
     const ids = new Set(this.queued.map((message) => message.id));
     if (!ids.has(this.open)) this.open = null;
-    // A message that started its turn or was withdrawn takes its edit with it.
-    if (!ids.has(this.editing?.id) || !this.editable) this.editing = null;
     const active = this.list.contains(document.activeElement) ? document.activeElement : null;
     const ring = active?.matches(':focus-visible');
     const rows = [...this.list.children];
     const old = new Map(rows.map((row) => [row.dataset.id, row]));
     let position = this.list.firstElementChild;
     for (const message of messages) {
-      let row = old.get(message.id);
-      if (!row) row = this.editing?.id === message.id ? this.editing.row : this.createRow(message.id);
+      const row = old.get(message.id) || this.createRow(message.id);
       this.updateRow(row, message);
       old.delete(message.id);
       if (row !== position) this.list.insertBefore(row, position);
@@ -156,11 +156,12 @@ export class QueueView {
     row.text = node('span', 'queued-text');
     row.extras = node('span', 'queued-extras');
     row.summary.append(row.mark, row.origin, row.text, row.extras);
+    row.media = node('div', 'queued-media');
     row.handle = node('span', 'queued-handle');
     row.handle.setAttribute('aria-hidden', 'true');
     row.handle.append(icon('grip'));
     row.line.append(row.summary, row.handle);
-    row.append(row.line);
+    row.append(row.line, row.media);
     row.summary.onclick = () => {
       if (this.message(id)?.removing) return;
       this.open = this.open === id ? null : id;
@@ -168,12 +169,12 @@ export class QueueView {
     };
     row.summary.addEventListener('keydown', (event) => {
       const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
-      if (!step || !event.altKey || !this.editable) return;
+      if (!step || !event.altKey || !this.editable || this.stash) return;
       event.preventDefault();
       this.step(id, step);
     });
     row.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || this.open !== id || this.editing?.id === id) return;
+      if (event.key !== 'Escape' || this.open !== id) return;
       event.preventDefault();
       this.open = null;
       this.draw();
@@ -184,193 +185,94 @@ export class QueueView {
   }
 
   updateRow(row, message) {
-    const { text, extras } = summary(message.content);
     const task = fromTask(message.origin);
     const open = this.open === message.id;
-    const editing = this.editing?.id === message.id;
     row.classList.toggle('from-task', task);
-    row.classList.toggle('open', open && !editing);
-    row.classList.toggle('editing', editing);
+    row.classList.toggle('open', open);
     row.classList.toggle('removing', !!message.removing);
-    row.summary.setAttribute('aria-expanded', String(open && !editing));
-    row.summary.hidden = editing;
-    row.handle.hidden = !this.editable || editing || !!message.removing;
-    if (row.mark.dataset.icon !== (task ? 'dot' : 'clock')) {
-      row.mark.dataset.icon = task ? 'dot' : 'clock';
+    row.summary.setAttribute('aria-expanded', String(open));
+    row.handle.hidden = this.stash || !this.editable || !!message.removing;
+    const mark = this.stash ? 'bookmark' : task ? 'dot' : 'clock';
+    if (row.mark.dataset.icon !== mark) {
+      row.mark.dataset.icon = mark;
       row.mark.replaceChildren(icon(row.mark.dataset.icon));
     }
     row.origin.hidden = !task;
-    // Open, the line shows the whole text, as it will be sent.
-    const shown = (open ? messageText(message.content).trim() : text) || extras;
-    if (row.text.textContent !== shown) row.text.textContent = shown;
-    row.extras.textContent = text && extras ? extras : '';
-    row.extras.hidden = !(text && extras);
-    row.summary.title = open ? '' : text || extras;
-    if (this.editable) row.summary.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
-    else row.summary.removeAttribute('aria-keyshortcuts');
-    this.updateDetails(row, message, open && this.editable && !editing, editing);
-  }
-
-  updateDetails(row, message, open, editing) {
-    const kind = editing ? 'edit' : open ? 'actions' : null;
-    if (row.details?.kind !== kind) {
-      row.details?.remove();
-      row.details = kind && (editing ? this.editor(row) : this.actionsFor(row));
-      if (row.details) {
-        row.details.kind = kind;
-        row.append(row.details);
-      }
+    if (
+      row.expanded !== open ||
+      (row.content !== message.content && JSON.stringify(row.content) !== JSON.stringify(message.content))
+    ) {
+      const { text, extras } = summary(message.content);
+      row.text.textContent = (open ? messageText(message.content).trim() : text) || extras;
+      row.summary.title = open ? '' : text || extras;
+      row.extras.replaceChildren(...(open ? [] : thumbnails(message.content)));
+      if (text && extras) row.extras.append(node('span', 'sr-only', extras));
+      row.extras.hidden = !extras;
+      row.media.replaceChildren(...(open ? contentAttachments(message.content) : []));
+      row.media.hidden = !row.media.childElementCount;
+      row.expanded = open;
     }
-    if (editing) {
-      const edit = this.editing;
-      const empty = !editedContent(message.content, edit.input.value).length;
-      edit.save.disabled = edit.saving || empty;
-      edit.save.textContent = edit.saving ? 'Saving…' : edit.uncertain ? 'Retry' : 'Save';
-      edit.cancel.disabled = edit.saving;
-      edit.input.readOnly = edit.saving;
-      edit.error.textContent = edit.message || '';
-      edit.error.hidden = !edit.message;
-    } else if (open) {
+    row.content = message.content;
+    if (this.editable && !this.stash)
+      row.summary.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
+    else row.summary.removeAttribute('aria-keyshortcuts');
+    if (!open || !this.editable) {
+      row.details?.remove();
+      row.details = null;
+      return;
+    }
+    const details = (row.details ??= this.actionsFor(row));
+    const resource = this.stash ? 'stash' : 'messages';
+    const editing = this.editing?.resource === resource && this.editing.id === message.id;
+    const busy = !!message.removing || editing;
+    const retry = message.retryTransfer;
+    details.edit.disabled = busy || !!this.editing || !!retry;
+    details.withdraw.disabled = busy || !!retry;
+    details.transfer.disabled = busy;
+    const action = this.stash ? (this.working ? 'Steer' : 'Send now') : 'Stash';
+    const label = retry ? `Retry ${retry}` : action;
+    if (details.transfer.textContent !== label) details.transfer.textContent = label;
+    if (this.stash) {
+      details.queue.hidden = !this.working || !!retry;
+      details.queue.disabled = busy;
+    } else {
+      details.transfer.hidden = !this.canStash || !canStashMessage(message);
       const index = this.messages.indexOf(message);
-      const [up, down] = row.details.moves;
-      up.disabled = index === 0;
-      down.disabled = index === this.messages.length - 1;
+      const [up, down] = details.moves;
+      up.disabled = !!message.removing || index === 0;
+      down.disabled = !!message.removing || index === this.messages.length - 1;
     }
   }
 
   actionsFor(row) {
     const id = row.dataset.id;
     const details = node('div', 'queued-actions');
-    const edit = button('text-button', 'Edit');
-    const remove = button('text-button', 'Remove');
-    const up = button('icon-button', 'Move up', 'arrow-up');
-    const down = button('icon-button', 'Move down', 'arrow-down');
-    edit.onclick = (event) => this.startEdit(id, event.detail > 0);
-    remove.onclick = () => {
-      if (this.message(id)?.removing) return;
-      this.open = null;
-      this.actions.remove(id);
-    };
-    up.onclick = () => this.step(id, -1);
-    down.onclick = () => this.step(id, 1);
-    const moves = node('span', 'queued-moves');
-    moves.append(up, down);
-    details.append(edit, remove, moves);
-    details.moves = [up, down];
+    details.edit = button('text-button', 'Edit');
+    details.withdraw = button('text-button', 'Remove');
+    details.edit.onclick = () => this.actions.edit(this.message(id));
+    details.withdraw.onclick = () => this.actions.remove(id);
+    details.transfer = button('text-button', 'Stash');
+    details.transfer.onclick = () => this.actions.transfer(id, this.stash ? 'steer' : undefined);
+    if (this.stash) {
+      details.queue = button('text-button', 'Queue');
+      details.queue.onclick = () => this.actions.transfer(id, 'queue');
+      details.append(details.queue, details.transfer, details.edit, details.withdraw);
+    } else {
+      const up = button('icon-button', 'Move up', 'arrow-up');
+      const down = button('icon-button', 'Move down', 'arrow-down');
+      up.onclick = () => this.step(id, -1);
+      down.onclick = () => this.step(id, 1);
+      const moves = node('span', 'queued-moves');
+      moves.append(up, down);
+      details.append(details.transfer, details.edit, details.withdraw, moves);
+      details.moves = [up, down];
+    }
+    row.media.before(details);
     return details;
-  }
-
-  editor(row) {
-    const id = row.dataset.id;
-    const edit = this.editing;
-    edit.row = row;
-    const form = node('form', 'queued-edit');
-    form.append(edit.input);
-    edit.error = node('p', 'queued-error');
-    edit.error.setAttribute('role', 'alert');
-    const buttons = node('div', 'queued-edit-actions');
-    edit.cancel = button('text-button', 'Cancel');
-    edit.save = node('button', 'primary-button');
-    edit.save.type = 'submit';
-    buttons.append(edit.cancel, edit.save);
-    form.append(edit.error, buttons);
-    edit.cancel.onclick = () => this.endEdit(id, true);
-    form.onsubmit = (event) => {
-      event.preventDefault();
-      void this.save(id);
-    };
-    edit.input.addEventListener('input', () => {
-      edit.uncertain = false;
-      edit.message = '';
-      this.draw();
-    });
-    edit.input.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        this.endEdit(id, true);
-      } else if (
-        event.key === 'Enter' &&
-        !event.isComposing &&
-        !event.shiftKey &&
-        !event.altKey &&
-        (event.metaKey || event.ctrlKey || !coarse.matches)
-      ) {
-        event.preventDefault();
-        form.requestSubmit();
-      }
-    });
-    return form;
   }
 
   message(id) {
     return this.messages.find((message) => message.id === id);
-  }
-
-  startEdit(id, pointer) {
-    const message = this.message(id);
-    const edit = this.editing;
-    if (edit && (!edit.input.isConnected || edit.uncertain)) {
-      this.actions.showEdit('Finish editing the other queued message first.');
-      return;
-    }
-    if (!message || edit?.saving) return;
-    const input = node('textarea', 'queued-input');
-    input.value = messageText(message.content);
-    input.rows = 1;
-    input.maxLength = 200_000;
-    input.setAttribute('aria-label', 'Queued message');
-    this.editing = { id, input, initial: input.value, pointer };
-    this.draw();
-    input.focus({ preventScroll: true });
-    input.setSelectionRange(input.value.length, input.value.length);
-  }
-
-  /**
-   * Leaves an edit, back to the message's open line. An edit being saved stays until Fleet
-   * answers. Cancelling gives up an edit whose result was uncertain.
-   */
-  endEdit(id, cancel = false) {
-    const edit = this.editing;
-    if (edit?.id !== id || (cancel && edit.saving)) return;
-    if (cancel) this.actions.cancel(id);
-    const focus = focusHere(this.list);
-    this.editing = null;
-    this.open = id;
-    this.draw();
-    const summary = [...this.list.children].find((row) => row.dataset.id === id)?.summary;
-    if (!summary || !focus) return;
-    if (edit.pointer) focusQuietly(summary);
-    else summary.focus({ preventScroll: true });
-  }
-
-  /**
-   * Saves the field. A field left as it opened changes nothing, and one left as it was when its
-   * result was uncertain sends the same request again.
-   */
-  async save(id) {
-    const edit = this.editing;
-    const message = this.message(id);
-    if (edit?.id !== id || edit.saving || !message) return;
-    const retry = edit.uncertain;
-    if (!retry && edit.input.value === edit.initial) return this.endEdit(id);
-    const content = editedContent(message.content, edit.input.value);
-    if (!content.length) return;
-    edit.saving = true;
-    edit.message = '';
-    this.draw();
-    try {
-      await (retry ? this.actions.retry(id) : this.actions.edit(id, content));
-      // Whether it was saved or its turn has started, the conversation shows the message.
-      edit.saving = false;
-      this.endEdit(id);
-    } catch (error) {
-      edit.uncertain = !!error.uncertain;
-      edit.message = this.actions.describe(error, 'edit');
-    } finally {
-      edit.saving = false;
-      if (this.editing === edit) this.draw();
-    }
   }
 
   /** Moves message `id` one place up or down. */

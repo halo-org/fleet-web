@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { Conversation } from '../public/state.js';
 import {
   QueueChanges,
+  canStashMessage,
+  readStash,
   editedContent,
   messageCall,
   messageText,
@@ -68,6 +70,46 @@ async function failThrice(context, promise) {
   return error;
 }
 
+test('only a pending queued client message can move to the stash', () => {
+  const message = queued('1', '1');
+  assert.equal(canStashMessage(message), true);
+  assert.equal(canStashMessage({ ...message, mode: 'steer' }), false);
+  assert.equal(canStashMessage({ ...message, status: 'deleted' }), false);
+  assert.equal(canStashMessage({ ...message, origin: { type: 'tool_call' } }), false);
+  assert.equal(canStashMessage({ ...message, origin: undefined }), false);
+});
+
+test('the stash probe distinguishes an empty stash, old servers and a failed read', async (context) => {
+  const replies = [
+    new Response('[]', { headers: { 'read-revision': '14' } }),
+    problem(404), problem(405), problem(503),
+  ];
+  context.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, '/api/agents/7/stash');
+    return replies.shift();
+  });
+  assert.deepEqual(await readStash('7'), { data: [], revision: '14' });
+  assert.equal(await readStash('7'), null);
+  assert.equal(await readStash('7'), null);
+  await assert.rejects(readStash('7'), { status: 503 });
+});
+
+test('stashed messages stay newest first and separate from delivery through replay', () => {
+  const item = (id, position) => ({ status: 'stashed', id, position, content: [text(id)] });
+  const log = conversation(queued('1', '1'));
+  log.stash.snapshot([item('2', '999999999999999999')], '12');
+  log.update({ stash: [item('3', '1000000000000000000')] }, '14');
+  log.update({ stash: [item('4', '2')] }, '11');
+  assert.deepEqual(ids(log.stashedMessages()), ['3', '2']);
+  assert.deepEqual(ids(log.pendingMessages()), ['1']);
+
+  log.update({ stash: [{ id: '3', status: 'deleted' }] }, '17');
+  log.stash.snapshot([item('3', '5')], '16');
+  log.stash.snapshot([item('2', '9')], '15');
+  log.update({ stash: [item('4', '10')] }, '16');
+  assert.deepEqual(log.stashedMessages(), []);
+});
+
 test('a message from a tool call names its call, and others come from the person', () => {
   assert.equal(messageCall({ type: 'tool_call', call_id: 'call_1' }), 'call_1');
   assert.equal(messageCall({ type: 'client' }), null);
@@ -103,6 +145,16 @@ test('editing keeps a message’s images and drops its old text', () => {
   assert.equal(messageText(content), 'First\n\nSecond');
   assert.deepEqual(editedContent(content, 'Both'), [text('Both'), image]);
   assert.deepEqual(editedContent(content, '  '), [image]);
+});
+
+test('edits can replace or remove files without losing unfamiliar content', () => {
+  const image = { type: 'image', blob_id: '5' };
+  const audio = { type: 'attachment', media_type: 'audio/mpeg', blob_id: '7' };
+  const other = { type: 'other' };
+  const latest = [text('Before'), image, other];
+  assert.deepEqual(editedContent(latest, 'After'), [text('After'), image, other]);
+  assert.deepEqual(editedContent(latest, 'After', []), [text('After'), other]);
+  assert.deepEqual(editedContent(latest, '', [audio]), [other, audio]);
 });
 
 test('a message moved to a place goes before the message that follows it there', () => {
@@ -226,15 +278,20 @@ test('changes reach Fleet one at a time, in the order they were made', async (co
   await second;
 });
 
-test('a message that started its turn ends the change quietly', async (context) => {
-  fleet(context, { respond: () => problem(409, 'message_not_pending') });
+test('a message that started its turn ends the change and refreshes the list', async (context) => {
+  fleet(context, {
+    respond: () => problem(409, 'message_not_pending'),
+    pending: () => [queued('2', '2')],
+  });
   const log = conversation(queued('1', '1'), queued('2', '2'));
   const changes = changesFor(log);
+  const read = changes.nextRead();
 
   assert.equal(await changes.edit('1', [text('Too late')]), false);
+  await read;
   assert.equal(await changes.move('2', '1'), false);
-  assert.deepEqual(ids(shown(log, changes)), ['1', '2']);
-  assert.deepEqual(shown(log, changes)[0].content, [text('Message 1')]);
+  assert.deepEqual(ids(shown(log, changes)), ['2']);
+  assert.deepEqual(shown(log, changes)[0].content, [text('Message 2')]);
   assert.equal(changes.changes.length, 0);
 });
 
@@ -255,7 +312,7 @@ test('retrying an uncertain change repeats its request exactly', async (context)
   log.update({ messages: [queued('2', '2', [text('Theirs')])] }, '11');
   assert.deepEqual(shown(log, changes)[1].content, [text('Theirs')]);
 
-  assert.equal(await changes.send(changes.failed('edit', '2')), true);
+  assert.equal(await changes.edit('2', [text('Mine')]), true);
   assert.equal(requests.length, 4);
   assert.equal(requests[3].headers['idempotency-key'], requests[0].headers['idempotency-key']);
   assert.deepEqual(requests[3].body, requests[0].body);
@@ -276,6 +333,55 @@ test('a new change after an uncertain one is a new request', async (context) => 
   await changes.move('2', '1');
   assert.notEqual(requests[3].headers['idempotency-key'], requests[0].headers['idempotency-key']);
   assert.equal(changes.failed('move', '2'), null);
+});
+
+test('both transfers consume their source and use a fresh destination ID', async (context) => {
+  const requests = fleet(context);
+  const queue = new QueueChanges('7', () => {});
+  const stash = new QueueChanges('7', () => {}, 'stash');
+  await queue.transfer('10');
+  const first = requests[0];
+  assert.equal(first.url, '/api/agents/7/messages/10/stash');
+  assert.deepEqual(Object.keys(first.body), ['id']);
+  assert.notEqual(first.body.id, '10');
+  await stash.transfer(first.body.id, 'steer');
+  const second = requests[1];
+  assert.equal(second.url, `/api/agents/7/stash/${first.body.id}/send`);
+  assert.equal(second.body.mode, 'steer');
+  assert.notEqual(second.body.id, first.body.id);
+  for (const request of requests) {
+    assert.match(request.body.id, /^\d+$/);
+    assert.equal(request.method, 'POST');
+    assert.ok(request.headers['idempotency-key']);
+  }
+});
+
+test('retrying a stash release keeps its destination, delivery mode and key', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const requests = fleet(context, { respond: (n) => n <= 3 ? problem(503) : ok() });
+  const stash = new QueueChanges('7', () => {}, 'stash');
+  await failThrice(context, stash.transfer('12', 'queue'));
+  // The agent may be idle by the time the reader retries.
+  assert.equal(stash.apply([{ id: '12' }])[0].retryTransfer, 'queue');
+  await stash.transfer('12', 'steer');
+  assert.equal(requests[3].body.mode, 'queue');
+  assert.deepEqual(requests[3].body, requests[0].body);
+  assert.equal(requests[3].headers['idempotency-key'], requests[0].headers['idempotency-key']);
+});
+
+test('stash edits and removals handle messages already gone', async (context) => {
+  const requests = fleet(context, { respond: () => problem(409, 'message_not_stashed') });
+  const stash = new QueueChanges('7', () => {}, 'stash');
+  const content = [text('Keep this'), { type: 'image', blob_id: '6' }];
+  assert.equal(await stash.edit('12', content), false);
+  assert.equal(await stash.remove('12'), false);
+  assert.equal(await stash.transfer('12', 'queue'), false);
+  assert.equal(requests[0].url, '/api/agents/7/stash/12/content');
+  assert.equal(requests[0].method, 'PUT');
+  assert.deepEqual(requests[0].body, { content });
+  assert.equal(requests[1].url, '/api/agents/7/stash/12');
+  assert.equal(requests[1].method, 'DELETE');
+  assert.equal(stash.changes.length, 0);
 });
 
 test('a Fleet without these requests leaves the queue as it was', async (context) => {

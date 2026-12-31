@@ -38,6 +38,10 @@ export function attachmentKind(block) {
   return mediaTypes.includes(block.media_type) ? block.media_type.split('/')[0] : null;
 }
 
+export function isAttachment(block) {
+  return !!attachmentKind(block) && isBlobId(block.blob_id);
+}
+
 export function attachmentTitle(files) {
   if (!files.length) return 'Message';
   const kind = attachmentKind(files[0]);

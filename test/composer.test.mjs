@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { composerAction } from '../public/composer.js';
+import { composerAction, prepareDelivery } from '../public/composer.js';
 
 const action = (options = {}) =>
   composerAction({
@@ -12,6 +12,38 @@ const action = (options = {}) =>
     sending: false,
     ...options,
   });
+
+test('stash offers delivery while idle, but not until uploads finish', () => {
+  const draft = { canStash: true, hasAttachments: true };
+  assert.equal(action(draft).chooseDelivery, true);
+  assert.equal(action({ ...draft, canSend: false }).chooseDelivery, false);
+  assert.equal(action({ ...draft, sending: true }).chooseDelivery, false);
+  assert.equal(action({ canStash: true }).chooseDelivery, false);
+});
+
+test('editing saves instead of sending, interrupting or choosing delivery', () => {
+  const edit = { editing: true, canInterrupt: true, canStash: true };
+  assert.equal(action(edit).disabled, true);
+  const attached = action({ ...edit, hasAttachments: true });
+  assert.equal(attached.label, 'Save');
+  assert.equal(attached.disabled, false);
+  assert.equal(attached.chooseDelivery, false);
+  assert.equal(action({ ...edit, text: 'New', canSend: false }).disabled, true);
+});
+
+test('stashing a draft sends its content without a delivery mode', () => {
+  const content = [{ type: 'image', blob_id: '3' }];
+  const draft = { id: '8', mode: 'stash', content };
+  const stash = prepareDelivery('2', draft);
+  assert.equal(stash.path, '/agents/2/stash');
+  assert.deepEqual(stash.body, { id: '8', content });
+  assert.ok(stash.key);
+  for (const mode of ['queue', 'steer']) {
+    const send = prepareDelivery('2', { ...draft, mode });
+    assert.equal(send.path, '/agents/2/messages');
+    assert.deepEqual(send.body, { ...draft, mode });
+  }
+});
 
 test('an empty composer interrupts only while work is interruptible', () => {
   assert.deepEqual(action(), {

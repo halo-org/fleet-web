@@ -273,6 +273,10 @@
         <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
         <ol id="queued-messages" class="queued-messages" aria-label="Queued messages" hidden></ol>
         <form id="composer-form" class="composer-form">
+          <div id="message-edit" hidden>
+            <span id="edit-label"></span>
+            <span id="edit-error" role="alert" hidden></span>
+          </div>
           <div id="attachments" class="attachments" aria-live="polite" hidden></div>
           <input
             id="media-files"
@@ -300,20 +304,13 @@
                 <span data-icon="plus"></span>
               </button>
               <a id="composer-role" class="role-link" title="View role" hidden></a>
+              <button id="open-stash" type="button" aria-haspopup="dialog" title="Open stash" hidden>
+                <span data-icon="bookmark"></span><span id="stash-count"></span>
+              </button>
             </div>
             <div class="composer-actions">
-              <button
-                id="queue-next"
-                class="icon-button"
-                type="submit"
-                name="mode"
-                value="queue"
-                title="Queue for the next turn (Alt Enter)"
-                aria-label="Queue for the next turn"
-                hidden
-              >
-                <span data-icon="clock"></span>
-              </button>
+              <button id="cancel-edit" class="text-button" type="button" hidden>Cancel</button>
+              <button id="save-edit" class="send-button" type="button" hidden>Save</button>
               <button
                 id="send"
                 class="send-button"
@@ -324,12 +321,22 @@
               >
                 <span data-icon="arrow-up"></span>
               </button>
-              <div id="delivery" class="delivery" role="group" aria-label="Delivery" hidden>
-                <button type="submit" name="mode" value="steer" title="Join the current turn">
-                  <span data-icon="arrow-up"></span>Steer
+              <button
+                id="delivery-options"
+                class="sr-only"
+                type="button"
+                aria-haspopup="menu"
+                aria-controls="delivery"
+                tabindex="-1"
+                hidden
+              >Delivery options</button>
+              <div id="delivery" class="delivery" role="menu" aria-label="Delivery" hidden>
+                <button role="menuitem" type="submit" name="mode" value="steer">
+                  <span data-icon="arrow-up"></span><span id="steer-label">Steer</span>
                 </button>
                 <button
                   id="queue"
+                  role="menuitem"
                   type="submit"
                   name="mode"
                   value="queue"
@@ -338,6 +345,9 @@
                 >
                   <span data-icon="clock"></span>Queue
                 </button>
+                <button id="stash" role="menuitem" type="submit" name="mode" value="stash" hidden>
+                  <span data-icon="bookmark"></span>Stash
+                </button>
               </div>
             </div>
           </div>
@@ -345,6 +355,20 @@
         <a id="subagent-role" class="role-link" title="View role" hidden></a>
       </div>
     </main>
+    <dialog id="stash-dialog" aria-labelledby="stash-heading">
+      <div class="dialog-heading">
+        <h2 id="stash-heading">Stash</h2>
+        <button
+          type="button"
+          class="icon-button"
+          data-close="stash-dialog"
+          aria-label="Close stash"
+          data-icon="close"
+        ></button>
+      </div>
+      <div id="stash-notices" class="toasts" aria-live="polite"></div>
+      <ol id="stashed-messages" class="queued-messages" aria-label="Stashed messages"></ol>
+    </dialog>
     <dialog id="event-dialog" class="event-dialog" aria-labelledby="event-title">
       <div class="dialog-heading">
         <h2 id="event-title">Event</h2>
@@ -458,6 +482,10 @@
           <div>
             <dt>Send a message</dt>
             <dd>⌘ / Ctrl Enter</dd>
+          </div>
+          <div>
+            <dt>Delivery options</dt>
+            <dd>↑ on Send</dd>
           </div>
           <div>
             <dt>Queue for the next turn</dt>

@@ -17,6 +17,10 @@ export class VersionedMap {
   }
 
   snapshot(values, revision, key = 'id') {
+    if (this.floor !== null && compare(revision, this.floor) <= 0) return;
+    // A full read replaces everything up to its revision, even IDs it no longer lists.
+    for (const [id, record] of this.records)
+      if (compare(record.revision, revision) <= 0) this.records.delete(id);
     for (const value of values) this.set(value[key], value, revision);
     this.floor = revision;
   }
@@ -146,6 +150,7 @@ export class AgentList {
 export class Conversation {
   events = new VersionedMap();
   messages = new VersionedMap();
+  stash = new VersionedMap();
   tools = new VersionedMap();
   // How many agents each call has created, read at the highest revision. Unlike `tools`, it
   // keeps resolved calls, whose counts are final.
@@ -178,10 +183,11 @@ export class Conversation {
 
   /** A read of the pending messages, which leaves out those no longer pending. */
   messagePage(messages, revision) {
-    const listed = new Set(messages.map((message) => message.id));
-    for (const id of this.messages.records.keys())
-      if (!listed.has(id)) this.messages.set(id, null, revision);
-    for (const message of messages) this.messages.set(message.id, message, revision);
+    this.messages.snapshot(messages, revision);
+  }
+
+  stashedMessages() {
+    return this.stash.values().sort((a, b) => compare(b.position, a.position));
   }
 
   /** A read of the pending tool calls. */
@@ -201,6 +207,9 @@ export class Conversation {
     }
     for (const message of data.messages || []) {
       this.messages.set(message.id, message.status === 'pending' ? message : null, revision);
+    }
+    for (const message of data.stash || []) {
+      this.stash.set(message.id, message.status === 'stashed' ? message : null, revision);
     }
     for (const tool of data.tool_calls || []) {
       this.tools.set(tool.id, tool.status === 'pending' ? tool : null, revision);

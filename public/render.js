@@ -2,7 +2,7 @@ import { enter, toggleOpen } from './motion.js';
 import { waitingStatus } from './stalled.js';
 import { fromTask, visibleMessages } from './queue.js';
 import { compare } from './state.js';
-import { attachmentKind, blobReference, blobUrl, isBlobId } from './uploads.js';
+import { attachmentKind, blobReference, blobUrl, isAttachment } from './uploads.js';
 import { Marked } from '/vendor/marked.js';
 import DOMPurify from '/vendor/purify.js';
 
@@ -24,6 +24,9 @@ const paths = {
   compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-3 5-5 3 3-5 5-3Z"/>',
   spark: '<path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  audio: '<path d="M2 10v4m5-8v12m5-15v18m5-15v12m5-8v4"/>',
+  video: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/>',
+  bookmark: '<path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/>',
   dot: '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>',
   grip: '<g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></g>',
   check: '<path d="m5 12 4 4L19 6"/>',
@@ -328,9 +331,7 @@ export function mediaPlayer(kind, url, label) {
   return player;
 }
 
-export function isAttachment(block) {
-  return !!attachmentKind(block) && isBlobId(block.blob_id);
-}
+export { isAttachment };
 
 export function contentAttachments(content = []) {
   const files = new Map();

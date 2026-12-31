@@ -807,6 +807,11 @@ h1 {
     max(calc(var(--gutter) + var(--main-safe-left)), calc((100% - var(--column)) / 2));
   flex-shrink: 0;
 }
+.main[data-view='conversation'] .composer-dock {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - var(--bar) - var(--safe-top));
+}
 .composer-dock::before {
   content: '';
   position: absolute;
@@ -840,7 +845,7 @@ h1 {
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
-/* An open message shows its whole text, and an edit its field, with room to read them. */
+/* An open message shows its whole text and media. */
 .queued-messages:has(.open) {
   max-height: min(320px, 40dvh);
 }
@@ -903,9 +908,47 @@ h1 {
   white-space: nowrap;
 }
 .queued-extras {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
+  gap: 5px;
   color: var(--muted);
   font-size: 11px;
+}
+.queued-extras img {
+  width: 23px;
+  height: 23px;
+  border-radius: 5px;
+  object-fit: cover;
+}
+.queued-extras svg {
+  color: inherit;
+  width: 17px;
+  height: 17px;
+}
+.queued-media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 14px 4px 34px;
+}
+.queued-media .message-image,
+.queued-media .message-media {
+  flex: none;
+  margin: 2px;
+}
+.queued-media .message-media {
+  width: min(230px, calc(100% - 4px));
+  align-self: center;
+}
+.queued-media .message-image img {
+  max-height: 104px;
+  max-width: 104px;
+  border-radius: var(--radius);
+}
+.queued-media video.media-player {
+  height: 104px;
+  border-radius: var(--radius);
 }
 .queued-message.open .queued-summary {
   align-items: flex-start;
@@ -935,6 +978,7 @@ h1 {
 }
 .queued-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: 0 6px 4px 22px;
@@ -956,45 +1000,6 @@ h1 {
   width: 15px;
   height: 15px;
 }
-.queued-edit {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 5px 8px 7px;
-}
-.queued-input {
-  display: block;
-  width: 100%;
-  min-height: 60px;
-  max-height: min(200px, 30dvh);
-  field-sizing: content;
-  resize: none;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  font-size: 15px;
-  line-height: 1.5;
-}
-.queued-input:focus {
-  border-color: var(--faint);
-}
-.queued-error {
-  margin: 0 2px;
-  color: var(--danger);
-  font-size: 12px;
-}
-.queued-edit-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.queued-edit-actions .text-button,
-.queued-edit-actions .primary-button {
-  min-height: 32px;
-  padding: 5px 12px;
-}
-/* While a message is dragged, the others make room for it. */
 .queued-messages.reordering {
   user-select: none;
   cursor: grabbing;
@@ -1021,9 +1026,7 @@ h1 {
   .queued-handle {
     width: 44px;
   }
-  .queued-actions .text-button,
-  .queued-edit-actions .text-button,
-  .queued-edit-actions .primary-button {
+  .queued-actions .text-button {
     min-height: 40px;
   }
   .queued-moves .icon-button {
@@ -1091,6 +1094,72 @@ h1 {
   margin-left: -8px;
   font-size: 12px;
   line-height: 24px;
+}
+#open-stash {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  font-size: inherit;
+  color: var(--muted);
+}
+#open-stash svg {
+  width: 15px;
+  height: 15px;
+}
+#open-stash:is(:hover, :active) {
+  background: var(--hover);
+  color: var(--text);
+}
+#stash-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#stash-dialog .dialog-heading {
+  padding: 18px 22px 12px;
+}
+#stash-notices {
+  margin-inline: 16px;
+}
+#stashed-messages {
+  max-height: min(65dvh, 560px);
+  margin: 0 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+#stashed-messages .queued-summary {
+  min-height: 40px;
+  font-size: 13px;
+}
+#stashed-messages .queued-message + .queued-message {
+  border-top: 1px solid var(--line);
+}
+#message-edit {
+  padding: 12px 16px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+#edit-error {
+  display: block;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+#save-edit {
+  width: auto;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#cancel-edit {
+  font-size: 13px;
+  padding-inline: 6px;
 }
 .composer-actions {
   position: relative;
@@ -3019,6 +3088,15 @@ label.settings-row {
     min-height: 40px;
     padding: 8px 11px;
     font-size: 16px;
+  }
+}
+@media (max-height: 500px) {
+  .composer-dock .attachment-tile img,
+  .composer-dock .attachment-tile .media-player {
+    height: 56px;
+  }
+  .composer-form:has(.attachments:not([hidden])) #composer {
+    max-height: 18dvh;
   }
 }
 .attachments {

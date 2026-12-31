@@ -116,9 +116,20 @@ export class Attachments {
     this.release(key);
     this.drafts.set(
       key,
-      content.map((item) => ({ ...item, status: 'ready' })),
+      content.map((item) => ({ ...attachmentBlock(item), status: 'ready' })),
     );
     this.update();
+  }
+
+  /** A message edit has its own temporary key, separate from the agent's draft. */
+  finishEdit(edit, keepUploads) {
+    for (const item of this.entries(edit)) {
+      if (keepUploads && item.status === 'ready') {
+        if (item.preview) URL.revokeObjectURL(item.preview);
+      } else this.discard(item);
+    }
+    this.drafts.delete(edit);
+    this.render();
   }
 
   /** Drops a draft's files, for an agent that no longer exists. Other drafts stay as stored. */
@@ -174,6 +185,7 @@ export class Attachments {
     try {
       const saved = Object.fromEntries(
         [...this.drafts]
+          .filter(([key]) => typeof key === 'string')
           .map(([key, files]) => [
             key,
             files

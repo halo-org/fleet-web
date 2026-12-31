@@ -8,7 +8,7 @@ import {
   stallNotice,
   stalledRoots,
 } from './stalled.js';
-import { composerAction } from './composer.js';
+import { composerAction, prepareDelivery } from './composer.js';
 import { Connectivity } from './connectivity.js';
 import { AgentDeletion, deletionError, deletionText } from './deletion.js';
 import { enableDeliveryChoice } from './delivery.js';
@@ -17,7 +17,15 @@ import { collapse, enter, glide, leave, removeClosed, slide } from './motion.js'
 import { dismissNotifications, enableNotifications } from './notifications.js';
 import { request, prepareWrite, write, subscribe, newId } from './api.js';
 import { AgentList, Conversation, compare, minimum } from './state.js';
-import { QueueChanges, unsupported } from './queue.js';
+import {
+  QueueChanges,
+  canStashMessage,
+  editedContent,
+  fromTask,
+  messageText,
+  readStash,
+  unsupported,
+} from './queue.js';
 import { QueueView } from './queue-view.js';
 import { RolePicker } from './roles.js';
 import { closeProviders, openProviders } from './connections.js';
@@ -64,6 +72,7 @@ import {
   renderEvents,
   renderPreview,
   renderPending,
+  isAttachment,
   renderAgentList,
   renderConfirmation,
   pauseMedia,
@@ -138,23 +147,29 @@ const attachments = new Attachments($('attachments'), draftKey, renderHeader, to
   pendingWrite && JSON.parse(pendingWrite.fingerprint).images?.some((image) => image.blob_id === id),
 );
 const rolePicker = new RolePicker($('role-picker'), readLocal('role', ''), renderHeader);
-// Changes to queued messages by agent. They outlive a visit, so that they reach Fleet in order.
+// Changes outlive a visit, so that they reach Fleet in order.
 const queues = new Map();
+// Keep the edit and its uploads through navigation and subscription resets.
+const messageEdits = new Map();
 const queueView = new QueueView($('queued-messages'), {
-  edit: (id, content) => changeQueue(focused.id, 'edit', id, (queue) => queue.edit(id, content)),
-  retry: (id) => {
-    const failed = queueOf(focused.id).failed('edit', id);
-    return failed ? changeQueue(focused.id, 'edit', id, (queue) => queue.send(failed)) : false;
+  edit: (message) => startEdit('messages', message),
+  remove: (id) => changeQueue('messages', 'remove', id),
+  move: (id, before) => changeQueue('messages', 'move', id, before),
+  transfer: (id) => {
+    const message = focused.log.messages.get(id);
+    if (canStash() && message && canStashMessage(message)) changeQueue('messages', 'transfer', id);
   },
-  cancel: (id) => queues.get(focused.id)?.forget(queues.get(focused.id).failed('edit', id)),
-  remove: (id) => changeQueue(focused.id, 'remove', id, (queue) => queue.remove(id)),
-  move: (id, before) => changeQueue(focused.id, 'move', id, (queue) => queue.move(id, before)),
-  describe: queueError,
-  showEdit: queueEditNotice,
   leave: () => $('composer').focus({ preventScroll: true }),
+});
+const stashView = new QueueView($('stashed-messages'), {
+  edit: (message) => startEdit('stash', message),
+  remove: (id) => changeQueue('stash', 'remove', id),
+  transfer: (id, mode) => changeQueue('stash', 'transfer', id, mode),
+  leave: () => $('stash-dialog').close(),
 });
 const delivery = enableDeliveryChoice({
   button: $('send'),
+  shortcut: $('delivery-options'),
   menu: $('delivery'),
   composer: $('composer'),
   available: () => $('send').classList.contains('has-options'),
@@ -201,8 +216,17 @@ function summaryOf(id) {
   return list.agents.get(id) || subagentSummary(id);
 }
 
+function canStash() {
+  return !!focused?.ready && !!focused.stashSupported && !isSubagent();
+}
+
+function activeEdit() {
+  const edit = messageEdits.get(focused?.id);
+  return edit && (trace || !edit.task) ? edit : null;
+}
+
 function draftKey() {
-  return focused?.id || 'new';
+  return activeEdit() || focused?.id || 'new';
 }
 function updateJump() {
   $('jump-latest').hidden = !focused || distanceFromEnd(scrollArea) < 80;
@@ -319,7 +343,8 @@ function toast(message, action, agent) {
   dismiss.append(icon('close'));
   dismiss.onclick = () => leave(element);
   element.append(dismiss);
-  $('toasts').replaceChildren(element);
+  const target = $('stash-dialog').open ? $('stash-notices') : $('toasts');
+  target.replaceChildren(element);
   setTimeout(() => leave(element), action ? 12_000 : 6500);
 }
 
@@ -646,41 +671,66 @@ function renderHeader() {
   renderRoleLink($('subagent-role'), parent ? role : '');
   $('role-picker').inert = sending;
   $('conversation').classList.toggle('trace-view', trace);
+  const edit = activeEdit();
+  $('message-edit').hidden = !edit;
+  $('cancel-edit').hidden = !edit;
+  $('cancel-edit').disabled = !!edit?.saving;
+  $('composer').readOnly = !!edit?.saving || !!edit?.uncertain;
+  if (edit) {
+    $('edit-label').textContent =
+      edit.resource === 'stash' ? 'Editing stashed message' : 'Editing queued message';
+    $('edit-error').hidden = !edit.error;
+    if ($('edit-error').textContent !== edit.error) $('edit-error').textContent = edit.error;
+  }
   attachments.render();
-  $('attach-media').disabled = sending;
-  $('attachments').inert = sending;
+  $('attach-media').disabled = sending || $('composer').readOnly;
+  $('attachments').inert = $('attach-media').disabled;
+  const working = canInterrupt();
   const action = composerAction({
+    editing: !!edit,
+    canStash: canStash(),
     text: $('composer').value,
     hasAttachments: attachments.entries().length > 0,
     canSend:
       !isSubagent() && !attachments.pending() && (focused ? focused.ready : !!rolePicker.name),
-    canInterrupt: canInterrupt(),
+    canInterrupt: working,
     interruptPending:
       !!focused?.log.activity.interrupt_pending ||
       interrupting.has(focused?.id) ||
       stoppingBackground.has(focused?.id),
-    sending,
+    sending: sending || !!edit?.saving,
   });
+  const save = $('save-edit');
+  save.hidden = !edit;
+  save.disabled = !edit || action.disabled || (edit.resource === 'stash' && !canStash());
+  if (edit) {
+    const label = edit.saving ? 'Saving…' : edit.uncertain ? 'Retry' : edit.gone ? 'Save copy' : 'Save';
+    if (save.textContent !== label) save.textContent = label;
+  }
   const button = $('send');
+  button.hidden = !!edit;
   button.type = action.type;
   button.title = action.label;
   button.setAttribute('aria-label', action.label);
-  button.disabled = action.disabled;
+  button.disabled = !!edit || action.disabled;
   button.classList.toggle('has-options', action.chooseDelivery);
-  // Queueing from the keyboard hides the button it was sent with.
-  if (!action.chooseDelivery && document.activeElement === $('queue-next'))
-    $('composer').focus({ preventScroll: true });
-  $('queue-next').hidden = !action.chooseDelivery;
+  $('delivery-options').hidden = !action.chooseDelivery;
   if (action.chooseDelivery) {
-    button.title = 'Send now. Hold for steer or queue.';
-    button.setAttribute('aria-haspopup', 'true');
+    $('steer-label').textContent = working ? 'Steer' : 'Send';
+    if (!working && document.activeElement === $('queue')) $('steer-label').parentElement.focus();
+    $('queue').hidden = !working;
+    $('stash').hidden = !canStash();
+    button.title = 'Send message. Hold or press ↑ for delivery options.';
+    button.setAttribute('aria-haspopup', 'menu');
+    button.setAttribute('aria-keyshortcuts', 'ArrowUp Shift+F10');
     button.setAttribute('aria-expanded', String(!$('delivery').hidden));
   } else {
-    button.removeAttribute('aria-haspopup');
-    button.removeAttribute('aria-expanded');
     delivery.close();
+    button.removeAttribute('aria-haspopup');
+    button.removeAttribute('aria-keyshortcuts');
+    button.removeAttribute('aria-expanded');
   }
-  if (button.dataset.icon !== action.icon) {
+  if (!edit && button.dataset.icon !== action.icon) {
     button.dataset.icon = action.icon;
     button.replaceChildren(icon(action.icon));
   }
@@ -778,6 +828,11 @@ function toggleTrace() {
     view.moved = false;
   }
   trace = !trace;
+  const edit = messageEdits.get(view?.id);
+  if (edit?.task) {
+    $('composer').value = trace ? edit.text : drafts[view.id] || '';
+    renderHeader();
+  }
   scheduleRender();
 }
 
@@ -1046,7 +1101,7 @@ function scheduleRender(updateEvents = true) {
       focused.positioned,
     );
     const queued = pending.filter((message) => message.mode === 'queue');
-    queueView.render(queues.get(focused.id)?.apply(queued) ?? queued, !isSubagent(), trace);
+    renderMessageLists(queued);
     // Async calls can outlive the turn, so they do not keep its spinner.
     const tools = log.tools.values().filter((tool) => !tool.is_async);
     const compacting = log.preview?.status === 'compacting';
@@ -1368,6 +1423,7 @@ async function loadSettled() {
 async function openAgent(id, call, fromSubagents = false) {
   rememberView();
   saveDraft();
+  resetMessageLists();
   if (focused?.log.metadata) agentsKnown.set(focused.id, focused.log.metadata);
   focused?.controller.abort();
   let saved = bookmarks.get(id);
@@ -1418,7 +1474,6 @@ async function openAgent(id, call, fromSubagents = false) {
   $('preview').replaceChildren();
   $('preview').signature = undefined;
   $('pending-messages').replaceChildren();
-  queueView.reset();
   $('working-indicator').hidden = true;
   $('stall-notice').hidden = true;
   $('background-hint').hidden = true;
@@ -1426,7 +1481,7 @@ async function openAgent(id, call, fromSubagents = false) {
   $('conversation-empty').hidden = true;
   $('older-events').hidden = true;
   $('older-events').disabled = false;
-  $('composer').value = drafts[id] || '';
+  $('composer').value = activeEdit()?.text ?? drafts[id] ?? '';
   $('composer').placeholder = 'Send a message…';
   viewError = null;
   // Only mention loading when it is slow enough to notice.
@@ -1447,12 +1502,14 @@ async function openAgent(id, call, fromSubagents = false) {
   void findSubagents(view);
   try {
     const base = `/agents/${id}`;
-    const [agent, events, messages, activity, tools] = await Promise.all([
-      read(base, controller),
+    const details = read(base, controller);
+    const [agent, events, messages, activity, tools, stash] = await Promise.all([
+      details,
       read(`${base}/events?direction=backward&limit=100`, controller),
       read(`${base}/messages`, controller),
       read(`${base}/activity`, controller),
       read(`${base}/tool-calls`, controller),
+      details.then(({ data }) => !data.parent && loadStash(view)),
     ]);
     if (controller.signal.aborted) return;
     const log = view.log;
@@ -1461,7 +1518,7 @@ async function openAgent(id, call, fromSubagents = false) {
     agentsRemoved(list.link(id, agent.data.parent?.agent), true);
     if (controller.signal.aborted) return;
     log.eventPage(events.data, events.revision);
-    log.messages.snapshot(messages.data, messages.revision);
+    log.messagePage(messages.data, messages.revision);
     log.activity = activity.data;
     log.activityRevision = activity.revision;
     resumes.get(id)?.reloaded(activity.revision);
@@ -1497,6 +1554,7 @@ async function openAgent(id, call, fromSubagents = false) {
         agent.revision,
         events.revision,
         messages.revision,
+        ...(stash ? [stash.revision] : []),
         activity.revision,
         tools.revision,
       ]),
@@ -1540,7 +1598,8 @@ async function openAgent(id, call, fromSubagents = false) {
     updateConnection();
     if (error.status === 404 && list.deleted.has(id)) return showError('This agent was deleted.');
     // A message can never reach an agent that doesn't exist.
-    if (error.status === 404 && pendingWrite?.operation.path === `/agents/${id}/messages`)
+    const pendingPath = pendingWrite?.operation.path;
+    if (error.status === 404 && [`/agents/${id}/messages`, `/agents/${id}/stash`].includes(pendingPath))
       forgetPendingWrite(id);
     showError(
       error.status === 404 ? 'This agent could not be found.' : 'Could not load this conversation.',
@@ -1589,6 +1648,11 @@ async function loadOlder() {
 function saveDraft() {
   if (isSubagent() || focused?.deleted) return;
   const value = $('composer').value;
+  const edit = activeEdit();
+  if (edit) {
+    edit.text = value;
+    return;
+  }
   if (value) drafts[draftKey()] = value;
   else delete drafts[draftKey()];
   saveLocal('drafts', drafts);
@@ -1841,12 +1905,12 @@ function route() {
   }
   rememberView();
   saveDraft();
+  resetMessageLists();
   const view = focused;
   focused?.controller.abort();
   focused = null;
   if (view) retireQueue(view.id);
   stopGlide();
-  queueView.reset();
   $('composer').value = drafts.new || '';
   $('composer').placeholder = 'Describe your task…';
   $('jump-latest').hidden = true;
@@ -2044,6 +2108,7 @@ async function sendMessage(event) {
     (focused && !focused.ready)
   )
     return;
+  if (activeEdit()) return saveEdit();
   if (!focused && !role) {
     $('role-picker').querySelector('input')?.focus();
     return;
@@ -2063,6 +2128,8 @@ async function sendMessage(event) {
     event.submitter?.value ||
     (pendingWrite && JSON.parse(pendingWrite.fingerprint).mode) ||
     'steer';
+  const stashing = mode === 'stash';
+  if (stashing && !canStash() && !pendingWrite) return;
   const fingerprint = JSON.stringify({
     id,
     text,
@@ -2077,7 +2144,7 @@ async function sendMessage(event) {
       {
         label: 'Restore',
         run: () => {
-          if (pendingWrite !== blocked) return;
+          if (pendingWrite !== blocked || activeEdit()) return;
           const previous = JSON.parse(blocked.fingerprint);
           drafts[previous.id || 'new'] = previous.text;
           attachments.restore(previous.id || 'new', previous.images || []);
@@ -2102,7 +2169,7 @@ async function sendMessage(event) {
       content: [...(text ? [{ type: 'text', text }] : []), ...images],
     };
     const operation = id
-      ? prepareWrite(`/agents/${id}/messages`, message)
+      ? prepareDelivery(id, message)
       : prepareWrite('/agents', {
           id: agentId,
           role,
@@ -2116,13 +2183,14 @@ async function sendMessage(event) {
   const pending = pendingWrite;
   sending = true;
   renderHeader();
-  if (focused) {
+  if (focused && !stashing) {
     focused.moved = true;
     toLatest(true);
   }
   const agentId = pending.agentId;
   try {
     await write(pending.operation);
+    if (stashing && focused?.id === id) void loadStash(focused);
     if (!id) saveLocal('role', role);
     pendingWrite = null;
     saveLocal('pending-write', null);
@@ -2143,9 +2211,15 @@ async function sendMessage(event) {
       toast('An attachment expired or was deleted. Remove it and attach it again.', null, agentId);
       return;
     }
+    const retry = () => {
+      if (draftKey() !== key || $('composer').value.trim() !== text || attachments.pending()) return;
+      if (JSON.stringify(attachments.content()) !== JSON.stringify(images)) return;
+      const option = { steer: null, queue: $('queue'), stash: $('stash') }[mode];
+      $('composer-form').requestSubmit(option);
+    };
     toast(
       `${error.message} Your draft is kept.`,
-      { label: 'Retry', run: () => $('composer-form').requestSubmit() },
+      { label: 'Retry', run: retry },
       agentId,
     );
   } finally {
@@ -2154,69 +2228,222 @@ async function sendMessage(event) {
   }
 }
 
-function queueOf(agent) {
-  if (!queues.has(agent))
-    queues.set(
+async function loadStash(view) {
+  const { id, controller } = view;
+  if (controller.signal.aborted) return;
+  try {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+    const read = await readStash(id, signal);
+    if (controller.signal.aborted) return;
+    view.stashSupported = !!read;
+    if (read) view.log.stash.snapshot(read.data, read.revision);
+    if (view.ready) scheduleRender(false);
+    return read;
+  } catch {
+    if (!controller.signal.aborted)
+      toast('Could not load stashed messages.', { label: 'Retry', run: () => loadStash(view) }, id);
+  }
+}
+
+function resetMessageLists() {
+  delivery.close();
+  $('stash-dialog').close();
+  $('open-stash').hidden = true;
+  queueView.reset();
+  stashView.reset();
+}
+
+function renderMessageLists(queued) {
+  const changes = queues.get(focused.id)?.messages;
+  const messages = changes ? changes.apply(queued) : queued;
+  const edit = messageEdits.get(focused.id);
+  if (edit && !edit.saving) {
+    if (edit.resource === 'stash') {
+      if (canStash() && !focused.log.stash.get(edit.id)) stashEditGone(edit);
+    } else if (!messages.some((message) => message.id === edit.id)) finishEdit(edit);
+  }
+  queueView.render(messages, !isSubagent(), {
+    trace,
+    canStash: canStash(),
+    editing: activeEdit(),
+  });
+  renderStash();
+}
+
+function renderStash() {
+  const changes = queues.get(focused.id)?.stash;
+  const stash = canStash() ? focused.log.stashedMessages() : [];
+  const messages = changes ? changes.apply(stash) : stash;
+  const button = $('open-stash');
+  const count = messages.length;
+  if (!count) $('stash-dialog').close();
+  button.hidden = !count;
+  if (!count) return;
+  if ($('stash-count').textContent !== String(count)) {
+    $('stash-count').textContent = count;
+    button.setAttribute('aria-label', `Open stash, ${count} ${count === 1 ? 'message' : 'messages'}`);
+  }
+  if ($('stash-dialog').open)
+    stashView.render(messages, true, { working: canInterrupt(), editing: activeEdit() });
+}
+
+function queueOf(agent, resource) {
+  if (!queues.has(agent)) queues.set(agent, {});
+  const lists = queues.get(agent);
+  if (!lists[resource]) {
+    lists[resource] = new QueueChanges(
       agent,
-      new QueueChanges(agent, (read) => {
+      (read, source) => {
         if (focused?.id !== agent) return retireQueue(agent);
-        if (read) focused.log.messagePage(read.data, read.revision);
+        if (read) focused.log[source].snapshot(read.data, read.revision);
         scheduleRender(false);
-      }),
+      },
+      resource,
     );
-  return queues.get(agent);
+  }
+  return lists[resource];
 }
 
-/** Return to an unfinished edit, including one left in Trace. */
-function queueEditNotice(message) {
-  const edit = queueView.editing;
-  const run = () => {
-    if (queueView.editing !== edit) return;
-    if (!trace && !edit.input.isConnected) toggleTrace();
-    requestAnimationFrame(() => {
-      if (queueView.editing !== edit) return;
-      queueView.reveal(edit.row);
-      edit.input.focus({ preventScroll: true });
-    });
-  };
-  toast(message, { label: 'Show edit', run }, focused.id);
-}
-
-/** Forgets an agent's changes to its queued messages once none is left. */
 function retireQueue(agent) {
-  if (focused?.id !== agent && !queues.get(agent)?.changes.length) queues.delete(agent);
+  const lists = queues.get(agent);
+  if (lists && focused?.id !== agent && Object.values(lists).every((list) => !list.changes.length))
+    queues.delete(agent);
 }
 
-/**
- * Makes a change to a queued message of `agent`, and shows it. A failed change says so, with
- * Retry when its result is uncertain. An edit's error shows in its field while that is open.
- */
-function changeQueue(agent, kind, id, change) {
-  const queue = queueOf(agent);
-  const result = change(queue).finally(() => {
-    if (focused?.id === agent) scheduleRender(false);
-  });
-  scheduleRender(false);
-  result.catch((error) => {
-    if (kind === 'edit' && focused?.id === agent && queueView.editing?.id === id) {
-      if (!queueView.editing.input.isConnected) queueEditNotice(queueError(error, kind));
-      return;
-    }
-    const failed = queue.failed(kind, id);
-    const retry = () => {
-      if (queue.failed(kind, id) === failed) changeQueue(agent, kind, id, () => queue.send(failed));
+async function changeQueue(resource, kind, id, argument, retry) {
+  if (!focused?.ready || isSubagent() || (resource === 'stash' && !canStash())) return;
+  const agent = focused.id;
+  const edit = messageEdits.get(agent);
+  if (kind !== 'move' && edit?.resource === resource && edit.id === id) return;
+  const queue = queueOf(agent, resource);
+  try {
+    const result = retry ? queue.send(retry) : queue[kind](id, argument);
+    scheduleRender(false);
+    await result;
+  } catch (error) {
+    const change = queue.failed(kind, id);
+    const run = () => {
+      if (focused?.id !== agent || queue.failed(kind, id) !== change) return;
+      changeQueue(resource, kind, id, argument, change);
     };
-    toast(queueError(error, kind), failed && { label: 'Retry', run: retry }, agent);
-  });
-  return result;
+    toast(queueError(error, kind), change && { label: 'Retry', run }, agent);
+  } finally {
+    if (focused?.id === agent) scheduleRender(false);
+  }
 }
 
 function queueError(error, kind) {
-  if (unsupported(error))
-    return `This version of Fleet can’t ${kind === 'move' ? 'reorder' : kind} queued messages.`;
+  if (unsupported(error)) return 'Fleet could not find this message or action. Refresh and try again.';
   if (!error.uncertain) return error.message;
-  const change = { edit: 'edit', remove: 'removal', move: 'move' }[kind];
+  const change = { edit: 'edit', remove: 'removal', move: 'move', transfer: 'transfer' }[kind];
   return `Could not confirm the ${change}. Retry to confirm it.`;
+}
+
+/** The edit itself keys a temporary set of uploads. The draft can keep uploading separately. */
+function startEdit(resource, message) {
+  if (!message || message.removing || sending || isSubagent() || activeEdit()) return;
+  const agent = focused.id;
+  if (messageEdits.has(agent)) {
+    $('stash-dialog').close();
+    toggleTrace();
+    $('composer').focus({ preventScroll: true });
+    toast('Finish editing the background message first.', null, agent);
+    return;
+  }
+  saveDraft();
+  delivery.close();
+  $('stash-dialog').close();
+  queueView.open = null;
+  const { id, content, origin } = message;
+  const text = messageText(content);
+  const edit = { agent, resource, id, text, content, task: fromTask(origin), error: '' };
+  messageEdits.set(agent, edit);
+  const input = $('composer');
+  input.value = text;
+  attachments.restore(edit, content.filter(isAttachment));
+  edit.files = attachments.content();
+  scheduleRender(false);
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(text.length, text.length);
+}
+
+function finishEdit(edit, saved = false) {
+  if (!edit || edit.saving) return;
+  if (activeEdit() === edit) $('composer').value = drafts[edit.agent] || '';
+  messageEdits.delete(edit.agent);
+  const queue = queues.get(edit.agent)?.[edit.resource];
+  queue?.forget(queue.failed('edit', edit.id));
+  attachments.finishEdit(edit, saved || edit.uncertain);
+  scheduleRender(false);
+  renderHeader();
+}
+
+function stashEditGone(edit) {
+  if (edit.gone) return;
+  edit.gone = true;
+  edit.uncertain = false;
+  edit.error = 'This message left the stash. Save your changes as a new stashed message or cancel.';
+}
+
+async function saveEdit() {
+  const edit = activeEdit();
+  if (!edit || edit.saving || $('save-edit').disabled || attachments.pending()) return;
+  const { agent, id, resource, text } = edit;
+  const queue = queueOf(agent, resource);
+  const files = attachments.content();
+  const changedFiles = JSON.stringify(files) !== JSON.stringify(edit.files);
+  if (!edit.gone && !changedFiles && text === messageText(edit.content)) return finishEdit(edit);
+
+  const current = focused.log[resource].get(id);
+  const latest = current && queue.apply([current])[0]?.content;
+  if (!latest && !edit.gone) {
+    if (resource === 'stash') stashEditGone(edit);
+    else finishEdit(edit);
+    renderHeader();
+    return;
+  }
+  const content = editedContent(
+    edit.gone ? edit.content : latest,
+    text,
+    changedFiles ? files : undefined,
+  );
+  if (!content.length) {
+    edit.error = 'The attachments changed. Add text or a file to save this message.';
+    renderHeader();
+    return;
+  }
+  edit.saving = true;
+  edit.error = '';
+  renderHeader();
+  try {
+    let saved;
+    if (edit.gone) {
+      edit.copy ??= prepareDelivery(agent, { id: newId(), mode: 'stash', content });
+      await write(edit.copy);
+      if (focused?.id === agent) void loadStash(focused);
+      saved = true;
+    } else {
+      const retry = queue.failed('edit', id);
+      const result = retry ? queue.send(retry) : queue.edit(id, content);
+      scheduleRender(false);
+      saved = await result;
+    }
+    edit.saving = false;
+    if (!saved && resource === 'stash') stashEditGone(edit);
+    else return finishEdit(edit, saved);
+  } catch (error) {
+    edit.saving = false;
+    edit.uncertain = !error.status || error.status >= 500;
+    if (!edit.uncertain) edit.copy = null;
+    edit.error = edit.uncertain
+      ? 'Could not confirm the edit. Retry to confirm it.'
+      : queueError(error, 'edit');
+    if (activeEdit() !== edit && !list.deleted.has(agent)) toast(edit.error, null, agent);
+  }
+  if (focused?.id === agent) {
+    scheduleRender(false);
+    renderHeader();
+  }
 }
 
 function titleError(message) {
@@ -2462,6 +2689,11 @@ function agentsRemoved(ids, elsewhere = false) {
 function forgetAgent(id) {
   agentsKnown.delete(id);
   queues.delete(id);
+  const edit = messageEdits.get(id);
+  if (edit) {
+    messageEdits.delete(id);
+    attachments.finishEdit(edit, edit.saving || edit.uncertain);
+  }
   delete drafts[id];
   const saved = readLocal('drafts', {});
   if (Object.hasOwn(saved, id)) {
@@ -2532,16 +2764,35 @@ function dockSidebar(shown) {
 populateIcons();
 void rolePicker.load().then(showRoleTitles);
 $('composer').value = drafts.new || '';
-$('attach-media').onclick = () => $('media-files').click();
+$('open-stash').onclick = () => {
+  if (!canStash()) return;
+  $('stash-dialog').showModal();
+  renderStash();
+};
+$('stash-dialog').onclose = () => {
+  if ($('stash-dialog').open) return;
+  pauseMedia($('stash-dialog'));
+  stashView.open = null;
+  $('stash-notices').replaceChildren();
+};
+$('cancel-edit').onclick = () => finishEdit(activeEdit());
+$('save-edit').onclick = saveEdit;
+let pickerKey;
+$('attach-media').onclick = () => {
+  pickerKey = draftKey();
+  $('media-files').click();
+};
 $('media-files').onchange = () => {
-  attachments.add([...$('media-files').files]);
+  if ((pickerKey === undefined || pickerKey === draftKey()) && !$('attach-media').disabled)
+    attachments.add([...$('media-files').files]);
+  pickerKey = undefined;
   $('media-files').value = '';
 };
 $('composer').addEventListener('paste', (event) => {
   const files = [...(event.clipboardData?.files || [])].filter((file) =>
     /^(image|audio|video)\//.test(file.type) || /\.(mp3|m4a|mp4|wav)$/i.test(file.name),
   );
-  if (sending || !files.length) return;
+  if ($('attach-media').disabled || !files.length) return;
   event.preventDefault();
   attachments.add(files);
 });
@@ -2551,14 +2802,14 @@ $('composer-form').addEventListener('dragover', (event) => {
 $('composer-form').addEventListener('drop', (event) => {
   if (!event.dataTransfer?.files.length) return;
   event.preventDefault();
-  if (!sending) attachments.add([...event.dataTransfer.files]);
+  if (!$('attach-media').disabled) attachments.add([...event.dataTransfer.files]);
 });
 $('composer-form').addEventListener('submit', sendMessage);
 $('send').onclick = () => {
   if ($('send').type === 'button' && !$('send').disabled) void interruptAgent();
 };
 // Pressing a composer button leaves the keyboard up.
-for (const button of [$('send'), $('queue-next')])
+for (const button of [$('send'), $('save-edit'), $('cancel-edit')])
   button.addEventListener('pointerdown', (event) => {
     if (event.isPrimary && event.button === 0 && document.activeElement === $('composer'))
       event.preventDefault();
@@ -2567,10 +2818,24 @@ $('composer').addEventListener('input', () => {
   saveDraft();
   renderHeader();
 });
+$('composer-form').addEventListener(
+  'keydown',
+  (event) => {
+    // The previous draft may have returned while the reader is still holding Enter.
+    if (event.repeat && event.key === 'Enter' && !event.shiftKey) event.preventDefault();
+  },
+  { capture: true },
+);
 $('composer').addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && event.altKey && !event.isComposing && !event.shiftKey) {
+  if (event.defaultPrevented || event.isComposing) return;
+  if (event.key === 'Escape' && activeEdit()) {
     event.preventDefault();
-    $('composer-form').requestSubmit($('queue'));
+    finishEdit(activeEdit());
+    return;
+  }
+  if (event.key === 'Enter' && event.altKey && !event.shiftKey) {
+    event.preventDefault();
+    if (!activeEdit()) $('composer-form').requestSubmit($('queue'));
   } else if (
     event.key === 'Enter' &&
     !event.isComposing &&
